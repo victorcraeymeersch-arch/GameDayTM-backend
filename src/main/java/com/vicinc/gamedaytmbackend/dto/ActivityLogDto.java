@@ -13,6 +13,7 @@ public record ActivityLogDto(
         Integer pointsDelta,
         Integer monopolyDelta,
         String metadataJson,
+        Boolean undone,
         Instant createdAt
 ) {
 }

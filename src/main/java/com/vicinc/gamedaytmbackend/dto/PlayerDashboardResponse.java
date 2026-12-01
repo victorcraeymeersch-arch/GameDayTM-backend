@@ -10,6 +10,12 @@ public record PlayerDashboardResponse(
         GameRoundDto activeRound,
         RoundSubmissionDto mySubmission,
         List<RoundSubmissionDto> mySubmissions,
+        RoundScoreDto myRoundScore,
+        RoundVoteDto myVote,
+        List<RoundScoreDto> activeRoundStandings,
+        List<VoteOptionSummaryDto> activeRoundVoteSummary,
+        List<LeaderboardEntryDto> leaderboard,
+        List<ActivityLogDto> recentActivity,
         Instant expiresAt
 ) {
 }

@@ -9,11 +9,18 @@ public record GameRoundDto(
         String category,
         String description,
         String externalUrl,
+        String embedUrl,
         String builtInType,
+        String mode,
         String scenarioPrompt,
         String configJson,
         String status,
         Integer sortOrder,
+        Boolean autoScoringEnabled,
+        Integer durationSeconds,
+        Instant startedAt,
+        Instant endsAt,
+        Long remainingSeconds,
         Instant createdAt
 ) {
 }

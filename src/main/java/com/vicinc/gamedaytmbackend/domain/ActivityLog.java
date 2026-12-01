@@ -42,6 +42,9 @@ public class ActivityLog {
     @Column(name = "metadata_json", columnDefinition = "TEXT")
     private String metadataJson;
 
+    @Column(nullable = false)
+    private Boolean undone = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -58,6 +61,9 @@ public class ActivityLog {
         }
         if (this.monopolyDelta == null) {
             this.monopolyDelta = 0;
+        }
+        if (this.undone == null) {
+            this.undone = false;
         }
         if (this.createdAt == null) {
             this.createdAt = Instant.now();
@@ -142,6 +148,18 @@ public class ActivityLog {
 
     public void setMetadataJson(String metadataJson) {
         this.metadataJson = metadataJson;
+    }
+
+    public Boolean getUndone() {
+        return undone;
+    }
+
+    public void setUndone(Boolean undone) {
+        this.undone = undone != null ? undone : Boolean.FALSE;
+    }
+
+    public boolean isUndone() {
+        return Boolean.TRUE.equals(this.undone);
     }
 
     public Instant getCreatedAt() {

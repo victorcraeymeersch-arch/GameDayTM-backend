@@ -6,6 +6,8 @@ public record PublicOverviewResponse(
         List<LeaderboardEntryDto> leaderboard,
         GameRoundDto activeRound,
         List<GameRoundDto> rounds,
-        List<ActivityLogDto> recentActivity
+        List<ActivityLogDto> recentActivity,
+        List<RoundScoreDto> activeRoundStandings,
+        List<VoteOptionSummaryDto> activeRoundVoteSummary
 ) {
 }

@@ -34,6 +34,14 @@ public class ActivityLogService {
     }
 
     @Transactional(readOnly = true)
+    public List<ActivityLogDto> getStreamHighlights() {
+        return activityLogRepository.findTop12ByOrderByCreatedAtDesc()
+                .stream()
+                .map(DtoMapper::toActivityLog)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public long count() {
         return activityLogRepository.count();
     }
@@ -142,6 +150,7 @@ public class ActivityLogService {
     @Transactional
     public ActivityLog logRoundEvent(GameRound round, String actionType, String title) {
         String detail = round.getDescription() != null ? round.getDescription() : round.getCategory();
+        String safeConfig = RoundConfigSanitizer.sanitizeForAudience(round.getConfigJson(), round.getStatus(), false);
         return logEvent(
                 null,
                 null,
@@ -150,7 +159,7 @@ public class ActivityLogService {
                 detail,
                 0,
                 0,
-                round.getConfigJson()
+                safeConfig
         );
     }
 
@@ -170,6 +179,32 @@ public class ActivityLogService {
                 ActivityActionType.SUBMISSION_SCORED.name(),
                 formatSigned(scoreDelta) + " pts (" + round.getTitle() + ") — " + user.getDisplayName(),
                 "Inzending beoordeeld met " + pointsAwarded + " pts" + notePart,
+                scoreDelta,
+                0,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logRoundScoreChanged(
+            UserAccount user,
+            GameRound round,
+            String actionType,
+            int roundPoints,
+            int scoreDelta,
+            String note,
+            String metadataJson
+    ) {
+        String resolvedAction = (actionType != null && !actionType.isBlank())
+                ? actionType
+                : ActivityActionType.ROUND_SCORED.name();
+        String notePart = (note != null && !note.isBlank()) ? " — " + note.trim() : "";
+        return logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                resolvedAction,
+                formatSigned(scoreDelta) + " pts (" + round.getTitle() + ") — " + user.getDisplayName(),
+                "Rondescore: " + roundPoints + " pts" + notePart,
                 scoreDelta,
                 0,
                 metadataJson

@@ -25,6 +25,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -544,6 +545,270 @@ class GameDayIntegrationTests {
             var alexRestore = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow();
             alexRestore.setScore(originalScore);
             userAccountRepository.save(alexRestore);
+        }
+    }
+
+    @Test
+    void minigamesLiveViewsHostDeleteResetAndUndoWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        String samToken = loginAndGetToken("sam", "sam123");
+
+        var samInitial = userAccountRepository.findByUsernameIgnoreCase("sam").orElseThrow();
+        int samOriginalScore = samInitial.getScore();
+        UUID originalActiveRoundId = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(com.vicinc.gamedaytmbackend.domain.RoundStatus.ACTIVE.name())
+                .stream()
+                .findFirst()
+                .map(com.vicinc.gamedaytmbackend.domain.GameRound::getId)
+                .orElse(null);
+
+        UUID triviaRoundId = null;
+        UUID reactionRoundId = null;
+        UUID voteRoundId = null;
+
+        try {
+            // 1. Unsafe javascript: URL is rejected with 400
+            mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Bad XSS Round",
+                                      "embedUrl": "javascript:alert(1)"
+                                    }
+                                    """))
+                    .andExpect(status().isBadRequest());
+
+            // 2. Create temporary player, reset password via POST /players/{id}/reset-password (newPassword), verify login
+            MvcResult tempUserRes = mockMvc.perform(post("/api/host/players")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "tempplayer",
+                                      "displayName": "Temp Player",
+                                      "password": "init123"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            UUID tempId = UUID.fromString(objectMapper.readTree(tempUserRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/host/players/" + tempId + "/reset-password")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"newPassword": "reset456"}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.username").value("tempplayer"));
+
+            // Unknown user password reset -> 404
+            mockMvc.perform(post("/api/host/players/" + UUID.randomUUID() + "/reset-password")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"newPassword": "reset456"}
+                                    """))
+                    .andExpect(status().isNotFound());
+
+            String tempToken = loginAndGetToken("tempplayer", "reset456");
+
+            // 3. Create TRIVIA_DUEL round with secret correctAnswer in configJson & timer
+            MvcResult triviaRes = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Trivia Duel Ronde",
+                                      "category": "WEB_MINIGAME",
+                                      "mode": "TRIVIA_DUEL",
+                                      "status": "ACTIVE",
+                                      "durationSeconds": 120,
+                                      "configJson": "{\\"question\\":\\"Hoofdstad van Nederland?\\",\\"options\\":[\\"Rotterdam\\",\\"Amsterdam\\"],\\"correctAnswer\\":\\"Amsterdam\\",\\"pointsPerCorrect\\":15}"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.mode").value("TRIVIA_DUEL"))
+                    .andExpect(jsonPath("$.autoScoringEnabled").value(true))
+                    .andExpect(jsonPath("$.remainingSeconds").isNumber())
+                    .andReturn();
+            triviaRoundId = UUID.fromString(objectMapper.readTree(triviaRes.getResponse().getContentAsString()).get("id").asString());
+
+            // Public live & player endpoints must strip correctAnswer while ACTIVE, while host live keeps it
+            MvcResult publicLiveBefore = mockMvc.perform(get("/api/public/rounds/" + triviaRoundId + "/live"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.round.id").value(triviaRoundId.toString()))
+                    .andReturn();
+            assertThat(publicLiveBefore.getResponse().getContentAsString()).doesNotContain("correctAnswer");
+            assertThat(publicLiveBefore.getResponse().getContentAsString()).doesNotContain("secretMission");
+
+            MvcResult hostLiveTrivia = mockMvc.perform(get("/api/host/rounds/" + triviaRoundId + "/live")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            assertThat(hostLiveTrivia.getResponse().getContentAsString()).contains("correctAnswer");
+
+            // Temp player submits correct trivia answer -> auto-awarded 15 pts
+            mockMvc.perform(post("/api/player/rounds/" + triviaRoundId + "/action")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + tempToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"actionType": "TRIVIA_ANSWER", "answer": "Amsterdam"}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.autoAwarded").value(true))
+                    .andExpect(jsonPath("$.awardedPoints").value(15))
+                    .andExpect(jsonPath("$.roundScore.points").value(15));
+
+            // 4. Create REACTION_SCORE round -> players submit ms -> host applies suggested scores
+            MvcResult reactionRes = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Reaction Speed Test",
+                                      "category": "WEB_MINIGAME",
+                                      "mode": "REACTION_SCORE",
+                                      "status": "ACTIVE",
+                                      "autoScoringEnabled": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            reactionRoundId = UUID.fromString(objectMapper.readTree(reactionRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/player/rounds/" + reactionRoundId + "/action")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + tempToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"actionType": "REACTION_SCORE", "reactionTimeMs": 215}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.roundScore.suggestedPoints").value(25));
+
+            mockMvc.perform(post("/api/player/rounds/" + reactionRoundId + "/action")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + samToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"actionType": "REACTION_SCORE", "reactionTimeMs": 340}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.roundScore.suggestedPoints").value(18));
+
+            mockMvc.perform(post("/api/host/rounds/" + reactionRoundId + "/apply-suggested")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].username").value("tempplayer"))
+                    .andExpect(jsonPath("$[0].points").value(25))
+                    .andExpect(jsonPath("$[1].username").value("sam"))
+                    .andExpect(jsonPath("$[1].points").value(18));
+
+            // 5. HOT_TAKE_VOTE with anti-double-voting and anti-self-vote
+            MvcResult voteRoundRes = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Hot Take Finale",
+                                      "category": "WEB_MINIGAME",
+                                      "mode": "HOT_TAKE_VOTE",
+                                      "status": "ACTIVE"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            voteRoundId = UUID.fromString(objectMapper.readTree(voteRoundRes.getResponse().getContentAsString()).get("id").asString());
+
+            UUID samId = samInitial.getId();
+
+            // Self-vote blocked (400)
+            mockMvc.perform(post("/api/player/rounds/" + voteRoundId + "/vote")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + samToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetUserId\":\"" + samId + "\"}"))
+                    .andExpect(status().isBadRequest());
+
+            // Valid vote by tempplayer for Sam
+            mockMvc.perform(post("/api/player/rounds/" + voteRoundId + "/vote")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + tempToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetUserId\":\"" + samId + "\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.voteSummary[0].votes").value(1));
+
+            // Double vote by tempplayer blocked (409)
+            mockMvc.perform(post("/api/player/rounds/" + voteRoundId + "/vote")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + tempToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetUserId\":\"" + samId + "\"}"))
+                    .andExpect(status().isConflict());
+
+            // 6. Stream view & active live view return 200 without auth and never leak secrets
+            MvcResult streamRes = mockMvc.perform(get("/api/public/stream"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeRound.id").value(voteRoundId.toString()))
+                    .andExpect(jsonPath("$.topLeaderboard").isArray())
+                    .andExpect(jsonPath("$.highlights").isArray())
+                    .andReturn();
+            assertThat(streamRes.getResponse().getContentAsString()).doesNotContain("secretMission");
+            assertThat(streamRes.getResponse().getContentAsString()).doesNotContain("passwordHash");
+
+            mockMvc.perform(get("/api/public/rounds/active/live"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalVotes").value(1));
+
+            // 7. Bulk scores & Undo last host mutation
+            UUID noahId = userAccountRepository.findByUsernameIgnoreCase("noah").orElseThrow().getId();
+            int noahBefore = userAccountRepository.findById(noahId).orElseThrow().getScore();
+
+            mockMvc.perform(post("/api/host/rounds/" + voteRoundId + "/bulk-scores")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "scores": [
+                                        {"userId": "%s", "points": 10, "note": "Goede argumentatie"}
+                                      ],
+                                      "reason": "Hot Take bonus"
+                                    }
+                                    """.formatted(noahId)))
+                    .andExpect(status().isOk());
+
+            assertThat(userAccountRepository.findById(noahId).orElseThrow().getScore()).isEqualTo(noahBefore + 10);
+
+            mockMvc.perform(post("/api/host/undo-last")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activityLog.actionType").value("UNDO_ACTION"));
+
+            assertThat(userAccountRepository.findById(noahId).orElseThrow().getScore()).isEqualTo(noahBefore);
+
+            // 8. Delete tempplayer AFTER they created submissions, scores, and votes (verifies FK-safe cleanup)
+            mockMvc.perform(delete("/api/host/players/" + tempId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.username").value("tempplayer"));
+
+            assertThat(userAccountRepository.findById(tempId)).isEmpty();
+        } finally {
+            // Restore Sam's score and original active round for test-order independence
+            var samRestore = userAccountRepository.findByUsernameIgnoreCase("sam").orElseThrow();
+            samRestore.setScore(samOriginalScore);
+            userAccountRepository.save(samRestore);
+
+            for (UUID createdRoundId : new UUID[]{triviaRoundId, reactionRoundId, voteRoundId}) {
+                if (createdRoundId != null) {
+                    mockMvc.perform(delete("/api/host/rounds/" + createdRoundId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+                }
+            }
+            if (originalActiveRoundId != null) {
+                mockMvc.perform(patch("/api/host/rounds/" + originalActiveRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"));
+            }
         }
     }
 

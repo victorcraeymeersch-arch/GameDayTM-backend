@@ -5,17 +5,30 @@ import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundStatus;
 import com.vicinc.gamedaytmbackend.domain.RoundSubmission;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
+import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
+import com.vicinc.gamedaytmbackend.dto.CastVoteRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateSubmissionRequest;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
+import com.vicinc.gamedaytmbackend.dto.LeaderboardEntryDto;
+import com.vicinc.gamedaytmbackend.dto.PlayerActionRequest;
+import com.vicinc.gamedaytmbackend.dto.PlayerActionResponse;
 import com.vicinc.gamedaytmbackend.dto.PlayerDashboardResponse;
+import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
+import com.vicinc.gamedaytmbackend.dto.RoundVoteDto;
+import com.vicinc.gamedaytmbackend.dto.VoteOptionSummaryDto;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundSubmissionRepository;
+import com.vicinc.gamedaytmbackend.repository.RoundVoteRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,25 +38,37 @@ public class PlayerService {
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
     private final RoundSubmissionRepository roundSubmissionRepository;
+    private final RoundVoteRepository roundVoteRepository;
+    private final RoundStandingsService roundStandingsService;
+    private final ActivityLogService activityLogService;
+    private final MinigameService minigameService;
 
     public PlayerService(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
-            RoundSubmissionRepository roundSubmissionRepository
+            RoundSubmissionRepository roundSubmissionRepository,
+            RoundVoteRepository roundVoteRepository,
+            RoundStandingsService roundStandingsService,
+            ActivityLogService activityLogService,
+            MinigameService minigameService
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
         this.roundSubmissionRepository = roundSubmissionRepository;
+        this.roundVoteRepository = roundVoteRepository;
+        this.roundStandingsService = roundStandingsService;
+        this.activityLogService = activityLogService;
+        this.minigameService = minigameService;
     }
 
     @Transactional(readOnly = true)
     public PlayerDashboardResponse getDashboard(AuthenticatedUser principal) {
         UserAccount user = loadActiveUser(principal);
 
-        List<UserAccount> leaderboard = userAccountRepository.findLeaderboard(Role.PLAYER);
+        List<UserAccount> leaderboardUsers = userAccountRepository.findLeaderboard(Role.PLAYER);
         Integer rank = null;
-        for (int i = 0; i < leaderboard.size(); i++) {
-            if (leaderboard.get(i).getId().equals(user.getId())) {
+        for (int i = 0; i < leaderboardUsers.size(); i++) {
+            if (leaderboardUsers.get(i).getId().equals(user.getId())) {
                 rank = i + 1;
                 break;
             }
@@ -55,7 +80,9 @@ public class PlayerService {
                 .findFirst()
                 .orElse(null);
 
-        GameRoundDto activeRound = activeRoundEntity != null ? DtoMapper.toGameRound(activeRoundEntity) : null;
+        GameRoundDto activeRound = activeRoundEntity != null
+                ? DtoMapper.toGameRound(activeRoundEntity, false)
+                : null;
 
         List<RoundSubmissionDto> mySubmissions = activeRoundEntity == null
                 ? List.of()
@@ -67,13 +94,55 @@ public class PlayerService {
 
         RoundSubmissionDto latestSubmission = mySubmissions.isEmpty() ? null : mySubmissions.get(0);
 
+        List<RoundScoreDto> activeRoundStandings = activeRoundEntity != null
+                ? roundStandingsService.getRoundLeaderboard(activeRoundEntity.getId())
+                : List.of();
+        RoundScoreDto myRoundScore = activeRoundStandings.stream()
+                .filter(s -> user.getId().equals(s.userId()))
+                .findFirst()
+                .orElse(null);
+
+        RoundVoteDto myVote = activeRoundEntity == null
+                ? null
+                : roundVoteRepository.findByRoundIdAndVoterId(activeRoundEntity.getId(), user.getId())
+                        .map(DtoMapper::toRoundVote)
+                        .orElse(null);
+
+        List<VoteOptionSummaryDto> activeRoundVoteSummary = activeRoundEntity != null
+                ? roundStandingsService.getVoteSummary(activeRoundEntity.getId())
+                : List.of();
+
+        Map<UUID, RoundScoreDto> roundScoreByUser = activeRoundStandings.stream()
+                .filter(s -> s.userId() != null)
+                .collect(Collectors.toMap(RoundScoreDto::userId, s -> s, (a, b) -> a));
+
+        List<LeaderboardEntryDto> leaderboard = new ArrayList<>(leaderboardUsers.size());
+        for (int i = 0; i < leaderboardUsers.size(); i++) {
+            UserAccount p = leaderboardUsers.get(i);
+            RoundScoreDto rs = roundScoreByUser.get(p.getId());
+            leaderboard.add(DtoMapper.toLeaderboardEntry(
+                    p,
+                    i + 1,
+                    rs != null ? rs.points() : null,
+                    rs != null ? rs.suggestedPoints() : null
+            ));
+        }
+
+        List<ActivityLogDto> recentActivity = activityLogService.getStreamHighlights();
+
         return new PlayerDashboardResponse(
                 DtoMapper.toUserProfile(user),
                 rank,
-                leaderboard.size(),
+                leaderboardUsers.size(),
                 activeRound,
                 latestSubmission,
                 mySubmissions,
+                myRoundScore,
+                myVote,
+                activeRoundStandings,
+                activeRoundVoteSummary,
+                leaderboard,
+                recentActivity,
                 principal.expiresAt()
         );
     }
@@ -91,11 +160,15 @@ public class PlayerService {
         if (!RoundStatus.ACTIVE.name().equalsIgnoreCase(round.getStatus())) {
             throw ApiException.badRequest("Submissions are only allowed when the round status is ACTIVE");
         }
+        if (round.getEndsAt() != null && Instant.now().isAfter(round.getEndsAt())) {
+            throw ApiException.badRequest("The timer for this round has expired");
+        }
 
         boolean replaceExisting = request.replaceExisting() == null || request.replaceExisting();
         String trimmedContent = request.content().trim();
         String metadataJson = trimToNull(request.metadataJson());
 
+        RoundSubmission saved;
         if (replaceExisting) {
             List<RoundSubmission> existing = roundSubmissionRepository
                     .findByRoundIdAndUserIdOrderByCreatedAtDesc(round.getId(), user.getId());
@@ -108,7 +181,8 @@ public class PlayerService {
                 if (metadataJson != null) {
                     latest.setMetadataJson(metadataJson);
                 }
-                RoundSubmission saved = roundSubmissionRepository.save(latest);
+                saved = roundSubmissionRepository.save(latest);
+                minigameService.onSubmissionCreated(round, user, saved.getMetadataJson());
                 return DtoMapper.toSubmission(saved);
             }
         }
@@ -118,8 +192,29 @@ public class PlayerService {
         submission.setUser(user);
         submission.setContent(trimmedContent);
         submission.setMetadataJson(metadataJson);
-        RoundSubmission saved = roundSubmissionRepository.save(submission);
+        saved = roundSubmissionRepository.save(submission);
+        minigameService.onSubmissionCreated(round, user, saved.getMetadataJson());
         return DtoMapper.toSubmission(saved);
+    }
+
+    @Transactional
+    public PlayerActionResponse performAction(
+            AuthenticatedUser principal,
+            UUID roundId,
+            PlayerActionRequest request
+    ) {
+        UserAccount user = loadActiveUser(principal);
+        return minigameService.handlePlayerAction(user, roundId, request);
+    }
+
+    @Transactional
+    public PlayerActionResponse castVote(
+            AuthenticatedUser principal,
+            UUID roundId,
+            CastVoteRequest request
+    ) {
+        UserAccount user = loadActiveUser(principal);
+        return minigameService.castVote(user, roundId, request);
     }
 
     private UserAccount loadActiveUser(AuthenticatedUser principal) {

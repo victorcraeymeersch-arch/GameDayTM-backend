@@ -3,15 +3,21 @@ package com.vicinc.gamedaytmbackend.service;
 import com.vicinc.gamedaytmbackend.domain.ActivityLog;
 import com.vicinc.gamedaytmbackend.domain.GameRound;
 import com.vicinc.gamedaytmbackend.domain.Role;
+import com.vicinc.gamedaytmbackend.domain.RoundScore;
 import com.vicinc.gamedaytmbackend.domain.RoundSubmission;
+import com.vicinc.gamedaytmbackend.domain.RoundVote;
 import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
 import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.HostUserDto;
 import com.vicinc.gamedaytmbackend.dto.LeaderboardEntryDto;
+import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
+import com.vicinc.gamedaytmbackend.dto.RoundVoteDto;
 import com.vicinc.gamedaytmbackend.dto.UserProfileDto;
+import java.time.Duration;
+import java.time.Instant;
 
 public final class DtoMapper {
 
@@ -53,6 +59,15 @@ public final class DtoMapper {
     }
 
     public static LeaderboardEntryDto toLeaderboardEntry(UserAccount user, int rank) {
+        return toLeaderboardEntry(user, rank, null, null);
+    }
+
+    public static LeaderboardEntryDto toLeaderboardEntry(
+            UserAccount user,
+            int rank,
+            Integer activeRoundPoints,
+            Integer activeRoundSuggestedPoints
+    ) {
         return new LeaderboardEntryDto(
                 rank,
                 user.getId(),
@@ -61,22 +76,41 @@ public final class DtoMapper {
                 user.getAvatarColor(),
                 user.getBadge(),
                 safeInt(user.getScore(), 0),
-                safeInt(user.getMonopolyCash(), 0)
+                safeInt(user.getMonopolyCash(), 0),
+                activeRoundPoints,
+                activeRoundSuggestedPoints
         );
     }
 
     public static GameRoundDto toGameRound(GameRound round) {
+        return toGameRound(round, false);
+    }
+
+    public static GameRoundDto toGameRound(GameRound round, boolean hostView) {
+        String builtInType = nonBlankOrDefault(round.getBuiltInType(), "NONE");
+        String status = nonBlankOrDefault(round.getStatus(), "UPCOMING");
+        String url = round.getExternalUrl();
+        String sanitizedConfig = RoundConfigSanitizer.sanitizeForAudience(round.getConfigJson(), status, hostView);
+        Long remainingSeconds = computeRemainingSeconds(round.getEndsAt());
+
         return new GameRoundDto(
                 round.getId(),
                 round.getTitle(),
                 nonBlankOrDefault(round.getCategory(), "CUSTOM"),
                 round.getDescription(),
-                round.getExternalUrl(),
-                nonBlankOrDefault(round.getBuiltInType(), "NONE"),
+                url,
+                url,
+                builtInType,
+                builtInType,
                 round.getScenarioPrompt(),
-                round.getConfigJson(),
-                nonBlankOrDefault(round.getStatus(), "UPCOMING"),
+                sanitizedConfig,
+                status,
                 safeInt(round.getSortOrder(), 0),
+                round.getAutoScoringEnabled() != null ? round.getAutoScoringEnabled() : Boolean.FALSE,
+                round.getDurationSeconds(),
+                round.getStartedAt(),
+                round.getEndsAt(),
+                remainingSeconds,
                 round.getCreatedAt()
         );
     }
@@ -92,6 +126,7 @@ public final class DtoMapper {
                 safeInt(log.getPointsDelta(), 0),
                 safeInt(log.getMonopolyDelta(), 0),
                 log.getMetadataJson(),
+                log.getUndone() != null ? log.getUndone() : Boolean.FALSE,
                 log.getCreatedAt()
         );
     }
@@ -115,6 +150,56 @@ public final class DtoMapper {
                 submission.getCreatedAt(),
                 submission.getScoredAt()
         );
+    }
+
+    public static RoundScoreDto toRoundScore(RoundScore score, int rank) {
+        UserAccount user = score.getUser();
+        GameRound round = score.getRound();
+        return new RoundScoreDto(
+                rank,
+                score.getId(),
+                round != null ? round.getId() : null,
+                user != null ? user.getId() : null,
+                user != null ? user.getUsername() : null,
+                user != null ? user.getDisplayName() : null,
+                user != null ? user.getAvatarColor() : null,
+                user != null ? user.getBadge() : null,
+                safeInt(score.getPoints(), 0),
+                score.getSuggestedPoints(),
+                score.getRawMetric(),
+                score.getMetricLabel(),
+                nonBlankOrDefault(score.getStatus(), "PENDING"),
+                score.getNote(),
+                score.getMetadataJson(),
+                score.getUpdatedAt()
+        );
+    }
+
+    public static RoundVoteDto toRoundVote(RoundVote vote) {
+        UserAccount voter = vote.getVoter();
+        UserAccount target = vote.getTargetUser();
+        GameRound round = vote.getRound();
+        return new RoundVoteDto(
+                vote.getId(),
+                round != null ? round.getId() : null,
+                voter != null ? voter.getId() : null,
+                voter != null ? voter.getUsername() : null,
+                voter != null ? voter.getDisplayName() : null,
+                target != null ? target.getId() : null,
+                target != null ? target.getDisplayName() : null,
+                vote.getSubmissionId(),
+                vote.getChoiceKey(),
+                vote.getMetadataJson(),
+                vote.getCreatedAt()
+        );
+    }
+
+    private static Long computeRemainingSeconds(Instant endsAt) {
+        if (endsAt == null) {
+            return null;
+        }
+        long seconds = Duration.between(Instant.now(), endsAt).getSeconds();
+        return Math.max(0L, seconds);
     }
 
     private static int safeInt(Integer value, int fallback) {

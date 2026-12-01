@@ -1,6 +1,9 @@
 package com.vicinc.gamedaytmbackend.controller;
 
+import com.vicinc.gamedaytmbackend.dto.CastVoteRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateSubmissionRequest;
+import com.vicinc.gamedaytmbackend.dto.PlayerActionRequest;
+import com.vicinc.gamedaytmbackend.dto.PlayerActionResponse;
 import com.vicinc.gamedaytmbackend.dto.PlayerDashboardResponse;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
@@ -40,5 +43,24 @@ public class PlayerController {
             @Valid @RequestBody CreateSubmissionRequest request
     ) {
         return playerService.submitForRound(principal, roundId, request);
+    }
+
+    @PostMapping("/rounds/{roundId}/action")
+    public PlayerActionResponse performAction(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID roundId,
+            @RequestBody PlayerActionRequest request
+    ) {
+        return playerService.performAction(principal, roundId, request);
+    }
+
+    @PostMapping("/rounds/{roundId}/vote")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PlayerActionResponse castVote(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable UUID roundId,
+            @RequestBody CastVoteRequest request
+    ) {
+        return playerService.castVote(principal, roundId, request);
     }
 }

@@ -1,8 +1,12 @@
 package com.vicinc.gamedaytmbackend.controller;
 
 import com.vicinc.gamedaytmbackend.dto.PublicOverviewResponse;
+import com.vicinc.gamedaytmbackend.dto.PublicRoundLiveResponse;
+import com.vicinc.gamedaytmbackend.dto.PublicStreamResponse;
 import com.vicinc.gamedaytmbackend.service.PublicService;
+import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -19,5 +23,20 @@ public class PublicController {
     @GetMapping("/overview")
     public PublicOverviewResponse getOverview() {
         return publicService.getOverview();
+    }
+
+    @GetMapping("/rounds/active/live")
+    public PublicRoundLiveResponse getActiveRoundLive() {
+        return publicService.getActiveRoundLive();
+    }
+
+    @GetMapping("/rounds/{roundId}/live")
+    public PublicRoundLiveResponse getRoundLive(@PathVariable UUID roundId) {
+        return publicService.getRoundLive(roundId);
+    }
+
+    @GetMapping("/stream")
+    public PublicStreamResponse getStream() {
+        return publicService.getStream();
     }
 }

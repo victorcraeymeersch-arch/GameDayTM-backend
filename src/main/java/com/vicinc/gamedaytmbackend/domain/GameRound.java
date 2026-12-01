@@ -45,6 +45,18 @@ public class GameRound {
     @Column(name = "sort_order", nullable = false)
     private Integer sortOrder = 0;
 
+    @Column(name = "auto_scoring_enabled", nullable = false)
+    private Boolean autoScoringEnabled = false;
+
+    @Column(name = "duration_seconds")
+    private Integer durationSeconds;
+
+    @Column(name = "started_at")
+    private Instant startedAt;
+
+    @Column(name = "ends_at")
+    private Instant endsAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -64,6 +76,9 @@ public class GameRound {
         }
         if (this.sortOrder == null) {
             this.sortOrder = 0;
+        }
+        if (this.autoScoringEnabled == null) {
+            this.autoScoringEnabled = false;
         }
         if (this.createdAt == null) {
             this.createdAt = Instant.now();
@@ -160,6 +175,42 @@ public class GameRound {
 
     public void setSortOrder(Integer sortOrder) {
         this.sortOrder = sortOrder;
+    }
+
+    public Boolean getAutoScoringEnabled() {
+        return autoScoringEnabled;
+    }
+
+    public void setAutoScoringEnabled(Boolean autoScoringEnabled) {
+        this.autoScoringEnabled = autoScoringEnabled != null ? autoScoringEnabled : Boolean.FALSE;
+    }
+
+    public boolean isAutoScoringEnabled() {
+        return Boolean.TRUE.equals(this.autoScoringEnabled);
+    }
+
+    public Integer getDurationSeconds() {
+        return durationSeconds;
+    }
+
+    public void setDurationSeconds(Integer durationSeconds) {
+        this.durationSeconds = durationSeconds;
+    }
+
+    public Instant getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(Instant startedAt) {
+        this.startedAt = startedAt;
+    }
+
+    public Instant getEndsAt() {
+        return endsAt;
+    }
+
+    public void setEndsAt(Instant endsAt) {
+        this.endsAt = endsAt;
     }
 
     public Instant getCreatedAt() {

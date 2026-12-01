@@ -10,6 +10,8 @@ public record LeaderboardEntryDto(
         String avatarColor,
         String badge,
         Integer score,
-        Integer monopolyCash
+        Integer monopolyCash,
+        Integer activeRoundPoints,
+        Integer activeRoundSuggestedPoints
 ) {
 }
