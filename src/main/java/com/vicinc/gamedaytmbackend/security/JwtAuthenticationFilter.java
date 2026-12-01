@@ -1,6 +1,7 @@
 package com.vicinc.gamedaytmbackend.security;
 
 import com.vicinc.gamedaytmbackend.config.AppProperties;
+import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
 import com.vicinc.gamedaytmbackend.repository.RevokedTokenRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
@@ -108,10 +109,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
         UserAccount user = maybeUser.get();
+        Role effectiveRole = user.getRole() != null ? user.getRole() : Role.PLAYER;
         AuthenticatedUser principal = new AuthenticatedUser(
                 user.getId(),
                 user.getUsername(),
-                user.getRole(),
+                effectiveRole,
                 claims.expiresAt(),
                 claims.tokenId(),
                 false
@@ -119,7 +121,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         var auth = new UsernamePasswordAuthenticationToken(
                 principal,
                 null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
+                List.of(new SimpleGrantedAuthority("ROLE_" + effectiveRole.name()))
         );
         auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(auth);
@@ -137,7 +139,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private static boolean isHostEndpoint(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        return uri != null && uri.startsWith("/api/host/");
+        return isHostPath(request.getServletPath()) || isHostPath(request.getRequestURI());
+    }
+
+    private static boolean isHostPath(String path) {
+        return path != null && (path.equals("/api/host") || path.startsWith("/api/host/"));
     }
 }

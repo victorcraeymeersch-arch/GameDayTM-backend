@@ -163,9 +163,14 @@ class GameDayIntegrationTests {
     @Test
     void playerCannotAccessHostEndpointsAndHostKeyWorks() throws Exception {
         String playerToken = loginAndGetToken("sam", "sam123");
+        String hostToken = loginAndGetToken("host", "gameday-host");
 
-        // Player accessing /api/host/** gets 403 Forbidden
+        // Player accessing /api/host/users and /api/host/players gets 403 Forbidden
         mockMvc.perform(get("/api/host/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + playerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/host/players")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + playerToken))
                 .andExpect(status().isForbidden());
 
@@ -173,16 +178,51 @@ class GameDayIntegrationTests {
         mockMvc.perform(get("/api/host/users"))
                 .andExpect(status().isUnauthorized());
 
+        mockMvc.perform(get("/api/host/players"))
+                .andExpect(status().isUnauthorized());
+
         // Wrong X-Host-Key returns 401
-        mockMvc.perform(get("/api/host/users")
+        mockMvc.perform(get("/api/host/players")
                         .header("X-Host-Key", "wrong-key"))
                 .andExpect(status().isUnauthorized());
 
-        // Valid X-Host-Key works
+        // Valid X-Host-Key works for both /users and /players
         mockMvc.perform(get("/api/host/users")
                         .header("X-Host-Key", "test-host-admin-key-123"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].username", hasItem("alex")));
+
+        mockMvc.perform(get("/api/host/players")
+                        .header("X-Host-Key", "test-host-admin-key-123"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItem("alex")))
+                .andExpect(jsonPath("$[*].username", hasItem("host")));
+
+        // Valid HOST JWT works on /api/host/players and supports optional ?role=PLAYER filter
+        mockMvc.perform(get("/api/host/players?role=PLAYER")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItem("alex")))
+                .andExpect(jsonPath("$[*].username", not(hasItem("host"))));
+
+        // Invalid role filter, invalid UUID, unknown route, and unsupported method return 400/404/405 instead of 500
+        mockMvc.perform(get("/api/host/players?role=WIZARD")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/host/rounds/not-a-uuid/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/host/players/not-a-uuid/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"1234\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/host/does-not-exist")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                .andExpect(status().isNotFound());
     }
 
     @Test

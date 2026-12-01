@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -41,18 +42,18 @@ public class HostController {
         this.hostService = hostService;
     }
 
-    @GetMapping("/users")
-    public List<HostUserDto> listUsers() {
-        return hostService.listUsers();
+    @GetMapping({"/users", "/players"})
+    public List<HostUserDto> listUsers(@RequestParam(value = "role", required = false) String role) {
+        return hostService.listUsers(role);
     }
 
-    @PostMapping("/users")
+    @PostMapping({"/users", "/players"})
     @ResponseStatus(HttpStatus.CREATED)
     public HostUserDto createUser(@Valid @RequestBody CreateUserRequest request) {
         return hostService.createUser(request);
     }
 
-    @PatchMapping("/users/{userId}/password")
+    @PatchMapping({"/users/{userId}/password", "/players/{userId}/password"})
     public Map<String, Object> updatePassword(
             @PathVariable UUID userId,
             @Valid @RequestBody UpdatePasswordRequest request
@@ -65,7 +66,7 @@ public class HostController {
         );
     }
 
-    @PatchMapping("/users/{userId}/secret-mission")
+    @PatchMapping({"/users/{userId}/secret-mission", "/players/{userId}/secret-mission"})
     public HostMutationResponse updateSecretMission(
             @PathVariable UUID userId,
             @RequestBody UpdateSecretMissionRequest request

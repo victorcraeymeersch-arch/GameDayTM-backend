@@ -2,7 +2,9 @@ package com.vicinc.gamedaytmbackend.service;
 
 import com.vicinc.gamedaytmbackend.domain.ActivityLog;
 import com.vicinc.gamedaytmbackend.domain.GameRound;
+import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundSubmission;
+import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
 import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
@@ -21,13 +23,13 @@ public final class DtoMapper {
                 user.getId(),
                 user.getUsername(),
                 user.getDisplayName(),
-                user.getRole(),
+                user.getRole() != null ? user.getRole() : Role.PLAYER,
                 user.getAvatarColor(),
                 user.getBadge(),
-                user.getScore(),
-                user.getMonopolyCash(),
+                safeInt(user.getScore(), 0),
+                safeInt(user.getMonopolyCash(), 0),
                 user.getSecretMission(),
-                user.getSecretMissionStatus(),
+                nonBlankOrDefault(user.getSecretMissionStatus(), SecretMissionStatus.ACTIVE.name()),
                 user.getMetadataJson()
         );
     }
@@ -37,15 +39,15 @@ public final class DtoMapper {
                 user.getId(),
                 user.getUsername(),
                 user.getDisplayName(),
-                user.getRole(),
+                user.getRole() != null ? user.getRole() : Role.PLAYER,
                 user.getAvatarColor(),
                 user.getBadge(),
-                user.getScore(),
-                user.getMonopolyCash(),
+                safeInt(user.getScore(), 0),
+                safeInt(user.getMonopolyCash(), 0),
                 user.getSecretMission(),
-                user.getSecretMissionStatus(),
+                nonBlankOrDefault(user.getSecretMissionStatus(), SecretMissionStatus.ACTIVE.name()),
                 user.getMetadataJson(),
-                user.getIsActive(),
+                user.getIsActive() != null ? user.getIsActive() : Boolean.TRUE,
                 user.getCreatedAt()
         );
     }
@@ -58,8 +60,8 @@ public final class DtoMapper {
                 user.getDisplayName(),
                 user.getAvatarColor(),
                 user.getBadge(),
-                user.getScore(),
-                user.getMonopolyCash()
+                safeInt(user.getScore(), 0),
+                safeInt(user.getMonopolyCash(), 0)
         );
     }
 
@@ -67,14 +69,14 @@ public final class DtoMapper {
         return new GameRoundDto(
                 round.getId(),
                 round.getTitle(),
-                round.getCategory(),
+                nonBlankOrDefault(round.getCategory(), "CUSTOM"),
                 round.getDescription(),
                 round.getExternalUrl(),
-                round.getBuiltInType(),
+                nonBlankOrDefault(round.getBuiltInType(), "NONE"),
                 round.getScenarioPrompt(),
                 round.getConfigJson(),
-                round.getStatus(),
-                round.getSortOrder(),
+                nonBlankOrDefault(round.getStatus(), "UPCOMING"),
+                safeInt(round.getSortOrder(), 0),
                 round.getCreatedAt()
         );
     }
@@ -84,11 +86,11 @@ public final class DtoMapper {
                 log.getId(),
                 log.getTargetUserId(),
                 log.getTargetDisplayName(),
-                log.getActionType(),
+                nonBlankOrDefault(log.getActionType(), "GENERAL"),
                 log.getTitle(),
                 log.getDetail(),
-                log.getPointsDelta(),
-                log.getMonopolyDelta(),
+                safeInt(log.getPointsDelta(), 0),
+                safeInt(log.getMonopolyDelta(), 0),
                 log.getMetadataJson(),
                 log.getCreatedAt()
         );
@@ -99,13 +101,13 @@ public final class DtoMapper {
         GameRound round = submission.getRound();
         return new RoundSubmissionDto(
                 submission.getId(),
-                round.getId(),
-                round.getTitle(),
-                user.getId(),
-                user.getUsername(),
-                user.getDisplayName(),
-                user.getAvatarColor(),
-                user.getBadge(),
+                round != null ? round.getId() : null,
+                round != null ? round.getTitle() : null,
+                user != null ? user.getId() : null,
+                user != null ? user.getUsername() : null,
+                user != null ? user.getDisplayName() : null,
+                user != null ? user.getAvatarColor() : null,
+                user != null ? user.getBadge() : null,
                 submission.getContent(),
                 submission.getMetadataJson(),
                 submission.getPointsAwarded(),
@@ -113,5 +115,13 @@ public final class DtoMapper {
                 submission.getCreatedAt(),
                 submission.getScoredAt()
         );
+    }
+
+    private static int safeInt(Integer value, int fallback) {
+        return value != null ? value : fallback;
+    }
+
+    private static String nonBlankOrDefault(String value, String fallback) {
+        return (value == null || value.isBlank()) ? fallback : value;
     }
 }

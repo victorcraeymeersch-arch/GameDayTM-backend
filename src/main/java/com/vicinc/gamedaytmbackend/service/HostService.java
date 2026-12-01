@@ -64,8 +64,15 @@ public class HostService {
 
     @Transactional(readOnly = true)
     public List<HostUserDto> listUsers() {
+        return listUsers(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<HostUserDto> listUsers(String roleFilter) {
+        Role parsedRole = parseOptionalRole(roleFilter);
         return userAccountRepository.findAllOrderedForHost()
                 .stream()
+                .filter(user -> user != null && (parsedRole == null || parsedRole == user.getRole()))
                 .map(DtoMapper::toHostUser)
                 .toList();
     }
@@ -106,6 +113,9 @@ public class HostService {
 
     @Transactional
     public HostMutationResponse updateSecretMission(UUID userId, UpdateSecretMissionRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required");
+        }
         UserAccount user = userAccountRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> ApiException.notFound("User not found: " + userId));
 
@@ -116,9 +126,9 @@ public class HostService {
             user.setSecretMissionStatus(request.secretMissionStatus());
         }
 
-        int bonusPoints = request.bonusPoints() != null ? request.bonusPoints() : 0;
+        int bonusPoints = safeInt(request.bonusPoints());
         if (bonusPoints != 0) {
-            user.setScore(user.getScore() + bonusPoints);
+            user.setScore(safeInt(user.getScore()) + bonusPoints);
         }
 
         UserAccount savedUser = userAccountRepository.save(user);
@@ -138,7 +148,7 @@ public class HostService {
                 .orElseThrow(() -> ApiException.notFound("User not found: " + request.userId()));
 
         int delta = request.delta();
-        user.setScore(user.getScore() + delta);
+        user.setScore(safeInt(user.getScore()) + delta);
         UserAccount savedUser = userAccountRepository.save(user);
 
         ActivityLog savedLog = activityLogService.logPointsChange(
@@ -155,7 +165,7 @@ public class HostService {
         UserAccount user = userAccountRepository.findByIdForUpdate(request.userId())
                 .orElseThrow(() -> ApiException.notFound("User not found: " + request.userId()));
 
-        int current = user.getMonopolyCash();
+        int current = safeInt(user.getMonopolyCash());
         boolean allowNegative = Boolean.TRUE.equals(request.allowNegative());
         int updated = allowNegative ? current + request.delta() : Math.max(0, current + request.delta());
         int actualDelta = updated - current;
@@ -175,8 +185,8 @@ public class HostService {
     @Transactional
     public HostMutationResponse triggerPowerup(TriggerPowerupRequest request) {
         boolean isSabotage = Boolean.TRUE.equals(request.isSabotage());
-        int pointsDelta = request.pointsDelta() != null ? request.pointsDelta() : 0;
-        int requestedMonopolyDelta = request.monopolyDelta() != null ? request.monopolyDelta() : 0;
+        int pointsDelta = safeInt(request.pointsDelta());
+        int requestedMonopolyDelta = safeInt(request.monopolyDelta());
         int actualMonopolyDelta = 0;
 
         UserAccount savedUser = null;
@@ -185,10 +195,10 @@ public class HostService {
                     .orElseThrow(() -> ApiException.notFound("Target user not found: " + request.targetUserId()));
 
             if (pointsDelta != 0) {
-                target.setScore(target.getScore() + pointsDelta);
+                target.setScore(safeInt(target.getScore()) + pointsDelta);
             }
             if (requestedMonopolyDelta != 0) {
-                int current = target.getMonopolyCash();
+                int current = safeInt(target.getMonopolyCash());
                 int updated = Boolean.TRUE.equals(request.allowNegativeMonopoly())
                         ? current + requestedMonopolyDelta
                         : Math.max(0, current + requestedMonopolyDelta);
@@ -354,7 +364,7 @@ public class HostService {
         int newPoints = request.pointsAwarded();
         int delta = newPoints - previousPoints;
 
-        user.setScore(user.getScore() + delta);
+        user.setScore(safeInt(user.getScore()) + delta);
         UserAccount savedUser = userAccountRepository.save(user);
 
         submission.setPointsAwarded(newPoints);
@@ -388,6 +398,21 @@ public class HostService {
                 activityLogService.logRoundEvent(other, ActivityActionType.ROUND_FINISHED.name(), "Ronde afgerond: " + other.getTitle());
             }
         }
+    }
+
+    private static Role parseOptionalRole(String roleFilter) {
+        if (roleFilter == null || roleFilter.isBlank()) {
+            return null;
+        }
+        try {
+            return Role.valueOf(roleFilter.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("Invalid role filter: " + roleFilter + ". Expected PLAYER or HOST");
+        }
+    }
+
+    private static int safeInt(Integer value) {
+        return value != null ? value : 0;
     }
 
     private static String trimToNull(String value) {
