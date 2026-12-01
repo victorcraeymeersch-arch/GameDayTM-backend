@@ -1,20 +1,18 @@
 package com.vicinc.gamedaytmbackend.dto;
 
-import com.vicinc.gamedaytmbackend.domain.BuiltInRoundType;
-import com.vicinc.gamedaytmbackend.domain.RoundCategory;
-import com.vicinc.gamedaytmbackend.domain.RoundStatus;
 import java.time.Instant;
 import java.util.UUID;
 
 public record GameRoundDto(
         UUID id,
         String title,
-        RoundCategory category,
+        String category,
         String description,
         String externalUrl,
-        BuiltInRoundType builtInType,
+        String builtInType,
         String scenarioPrompt,
-        RoundStatus status,
+        String configJson,
+        String status,
         Integer sortOrder,
         Instant createdAt
 ) {

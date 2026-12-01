@@ -29,6 +29,9 @@ public class RoundSubmission {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
 
+    @Column(name = "metadata_json", columnDefinition = "TEXT")
+    private String metadataJson;
+
     @Column(name = "points_awarded")
     private Integer pointsAwarded;
 
@@ -81,6 +84,14 @@ public class RoundSubmission {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public String getMetadataJson() {
+        return metadataJson;
+    }
+
+    public void setMetadataJson(String metadataJson) {
+        this.metadataJson = metadataJson;
     }
 
     public Integer getPointsAwarded() {

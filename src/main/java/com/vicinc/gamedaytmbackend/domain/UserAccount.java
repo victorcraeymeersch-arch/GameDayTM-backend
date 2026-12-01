@@ -49,9 +49,11 @@ public class UserAccount {
     @Column(name = "secret_mission", columnDefinition = "TEXT")
     private String secretMission;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "secret_mission_status", nullable = false, length = 20)
-    private SecretMissionStatus secretMissionStatus = SecretMissionStatus.ACTIVE;
+    @Column(name = "secret_mission_status", nullable = false, length = 32)
+    private String secretMissionStatus = SecretMissionStatus.ACTIVE.name();
+
+    @Column(name = "metadata_json", columnDefinition = "TEXT")
+    private String metadataJson;
 
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
@@ -76,8 +78,8 @@ public class UserAccount {
         if (this.monopolyCash == null) {
             this.monopolyCash = 1500;
         }
-        if (this.secretMissionStatus == null) {
-            this.secretMissionStatus = SecretMissionStatus.ACTIVE;
+        if (this.secretMissionStatus == null || this.secretMissionStatus.isBlank()) {
+            this.secretMissionStatus = SecretMissionStatus.ACTIVE.name();
         }
         if (this.isActive == null) {
             this.isActive = true;
@@ -167,12 +169,26 @@ public class UserAccount {
         this.secretMission = secretMission;
     }
 
-    public SecretMissionStatus getSecretMissionStatus() {
+    public String getSecretMissionStatus() {
         return secretMissionStatus;
     }
 
+    public void setSecretMissionStatus(String secretMissionStatus) {
+        this.secretMissionStatus = normalizeType(secretMissionStatus, SecretMissionStatus.ACTIVE.name());
+    }
+
     public void setSecretMissionStatus(SecretMissionStatus secretMissionStatus) {
-        this.secretMissionStatus = secretMissionStatus;
+        this.secretMissionStatus = secretMissionStatus == null
+                ? SecretMissionStatus.ACTIVE.name()
+                : secretMissionStatus.name();
+    }
+
+    public String getMetadataJson() {
+        return metadataJson;
+    }
+
+    public void setMetadataJson(String metadataJson) {
+        this.metadataJson = metadataJson;
     }
 
     public Boolean getIsActive() {
@@ -193,5 +209,12 @@ public class UserAccount {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    private static String normalizeType(String value, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 }

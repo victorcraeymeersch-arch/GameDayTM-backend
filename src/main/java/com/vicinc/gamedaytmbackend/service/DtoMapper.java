@@ -27,7 +27,8 @@ public final class DtoMapper {
                 user.getScore(),
                 user.getMonopolyCash(),
                 user.getSecretMission(),
-                user.getSecretMissionStatus()
+                user.getSecretMissionStatus(),
+                user.getMetadataJson()
         );
     }
 
@@ -43,6 +44,7 @@ public final class DtoMapper {
                 user.getMonopolyCash(),
                 user.getSecretMission(),
                 user.getSecretMissionStatus(),
+                user.getMetadataJson(),
                 user.getIsActive(),
                 user.getCreatedAt()
         );
@@ -70,6 +72,7 @@ public final class DtoMapper {
                 round.getExternalUrl(),
                 round.getBuiltInType(),
                 round.getScenarioPrompt(),
+                round.getConfigJson(),
                 round.getStatus(),
                 round.getSortOrder(),
                 round.getCreatedAt()
@@ -86,6 +89,7 @@ public final class DtoMapper {
                 log.getDetail(),
                 log.getPointsDelta(),
                 log.getMonopolyDelta(),
+                log.getMetadataJson(),
                 log.getCreatedAt()
         );
     }
@@ -103,6 +107,7 @@ public final class DtoMapper {
                 user.getAvatarColor(),
                 user.getBadge(),
                 submission.getContent(),
+                submission.getMetadataJson(),
                 submission.getPointsAwarded(),
                 submission.getHostNote(),
                 submission.getCreatedAt(),

@@ -10,6 +10,7 @@ public record AdjustPointsRequest(
         @NotNull(message = "delta is required")
         Integer delta,
         @NotBlank(message = "reason is required")
-        String reason
+        String reason,
+        String metadataJson
 ) {
 }

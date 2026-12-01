@@ -1,0 +1,213 @@
+package com.vicinc.gamedaytmbackend.service;
+
+import com.vicinc.gamedaytmbackend.domain.ActivityActionType;
+import com.vicinc.gamedaytmbackend.domain.ActivityLog;
+import com.vicinc.gamedaytmbackend.domain.GameRound;
+import com.vicinc.gamedaytmbackend.domain.UserAccount;
+import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
+import com.vicinc.gamedaytmbackend.repository.ActivityLogRepository;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Centrale ActivityLog-service die alle belangrijke speler-, ronde- en host-gebeurtenissen
+ * consistent vastlegt voor het publieke leaderboard en de live activity feed.
+ */
+@Service
+public class ActivityLogService {
+
+    private final ActivityLogRepository activityLogRepository;
+
+    public ActivityLogService(ActivityLogRepository activityLogRepository) {
+        this.activityLogRepository = activityLogRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ActivityLogDto> getRecentActivity() {
+        return activityLogRepository.findTop30ByOrderByCreatedAtDesc()
+                .stream()
+                .map(DtoMapper::toActivityLog)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public long count() {
+        return activityLogRepository.count();
+    }
+
+    @Transactional
+    public ActivityLog logPointsChange(UserAccount user, int delta, String reason, String metadataJson) {
+        String actionType = delta >= 0
+                ? ActivityActionType.POINTS_AWARDED.name()
+                : ActivityActionType.POINTS_DEDUCTED.name();
+        return logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                actionType,
+                formatSigned(delta) + " pts — " + user.getDisplayName(),
+                trimToNull(reason),
+                delta,
+                0,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logMonopolyChange(UserAccount user, int actualDelta, String reason, String metadataJson) {
+        String formattedCash = actualDelta >= 0 ? "+€" + actualDelta : "-€" + Math.abs(actualDelta);
+        return logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                ActivityActionType.MONOPOLY_CHANGED.name(),
+                "Monopoly " + formattedCash + " — " + user.getDisplayName(),
+                trimToNull(reason),
+                0,
+                actualDelta,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logPowerupOrSabotage(
+            UserAccount targetUser,
+            boolean isSabotage,
+            String customActionType,
+            String powerupName,
+            String description,
+            int pointsDelta,
+            int monopolyDelta,
+            String metadataJson
+    ) {
+        String prefix = isSabotage ? "SABOTAGE: " : "POWERUP: ";
+        String title = prefix + powerupName.trim()
+                + (targetUser != null ? " -> " + targetUser.getDisplayName() : "");
+
+        String detail = trimToNull(description);
+        if (detail == null) {
+            detail = (isSabotage ? "Sabotage" : "Powerup") + " geactiveerd door de Host";
+        }
+
+        String defaultActionType = isSabotage
+                ? ActivityActionType.SABOTAGE_USED.name()
+                : ActivityActionType.POWERUP_USED.name();
+        String resolvedActionType = (customActionType != null && !customActionType.isBlank())
+                ? customActionType
+                : defaultActionType;
+
+        return logEvent(
+                targetUser != null ? targetUser.getId() : null,
+                targetUser != null ? targetUser.getDisplayName() : null,
+                resolvedActionType,
+                title,
+                detail,
+                pointsDelta,
+                monopolyDelta,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logSecretMissionUpdated(
+            UserAccount user,
+            String newStatus,
+            int bonusPoints,
+            String reason,
+            String metadataJson
+    ) {
+        String detail;
+        if (reason != null && !reason.isBlank()) {
+            detail = reason.trim();
+        } else if (newStatus != null && !newStatus.isBlank()) {
+            detail = "Geheime opdracht status: " + newStatus.trim().toUpperCase(Locale.ROOT)
+                    + (bonusPoints != 0 ? " (" + formatSigned(bonusPoints) + " pts)" : "");
+        } else {
+            detail = "Geheime opdracht bijgewerkt door de Host";
+        }
+
+        return logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                ActivityActionType.SECRET_MISSION_UPDATED.name(),
+                "Geheime opdracht — " + user.getDisplayName(),
+                detail,
+                bonusPoints,
+                0,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logRoundEvent(GameRound round, String actionType, String title) {
+        String detail = round.getDescription() != null ? round.getDescription() : round.getCategory();
+        return logEvent(
+                null,
+                null,
+                actionType,
+                title,
+                detail,
+                0,
+                0,
+                round.getConfigJson()
+        );
+    }
+
+    @Transactional
+    public ActivityLog logSubmissionScored(
+            UserAccount user,
+            GameRound round,
+            int pointsAwarded,
+            int scoreDelta,
+            String hostNote,
+            String metadataJson
+    ) {
+        String notePart = (hostNote != null && !hostNote.isBlank()) ? " — \"" + hostNote.trim() + "\"" : "";
+        return logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                ActivityActionType.SUBMISSION_SCORED.name(),
+                formatSigned(scoreDelta) + " pts (" + round.getTitle() + ") — " + user.getDisplayName(),
+                "Inzending beoordeeld met " + pointsAwarded + " pts" + notePart,
+                scoreDelta,
+                0,
+                metadataJson
+        );
+    }
+
+    @Transactional
+    public ActivityLog logEvent(
+            UUID targetUserId,
+            String targetDisplayName,
+            String actionType,
+            String title,
+            String detail,
+            Integer pointsDelta,
+            Integer monopolyDelta,
+            String metadataJson
+    ) {
+        ActivityLog log = new ActivityLog();
+        log.setTargetUserId(targetUserId);
+        log.setTargetDisplayName(targetDisplayName);
+        log.setActionType(actionType);
+        log.setTitle(title.trim());
+        log.setDetail(trimToNull(detail));
+        log.setPointsDelta(pointsDelta != null ? pointsDelta : 0);
+        log.setMonopolyDelta(monopolyDelta != null ? monopolyDelta : 0);
+        log.setMetadataJson(trimToNull(metadataJson));
+        return activityLogRepository.save(log);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String formatSigned(int value) {
+        return value >= 0 ? "+" + value : String.valueOf(value);
+    }
+}

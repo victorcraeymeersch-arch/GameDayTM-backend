@@ -1,7 +1,6 @@
 package com.vicinc.gamedaytmbackend.dto;
 
 import com.vicinc.gamedaytmbackend.domain.Role;
-import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import java.util.UUID;
 
 public record UserProfileDto(
@@ -14,6 +13,7 @@ public record UserProfileDto(
         Integer score,
         Integer monopolyCash,
         String secretMission,
-        SecretMissionStatus secretMissionStatus
+        String secretMissionStatus,
+        String metadataJson
 ) {
 }

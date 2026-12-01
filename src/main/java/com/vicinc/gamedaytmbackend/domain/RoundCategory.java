@@ -4,5 +4,6 @@ public enum RoundCategory {
     MINECRAFT,
     BOARDGAME,
     DISCORD_GAME,
-    CUSTOM_GAME
+    CUSTOM_GAME,
+    CUSTOM
 }

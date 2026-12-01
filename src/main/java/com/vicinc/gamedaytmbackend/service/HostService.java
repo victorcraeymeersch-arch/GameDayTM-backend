@@ -3,17 +3,17 @@ package com.vicinc.gamedaytmbackend.service;
 import com.vicinc.gamedaytmbackend.config.AppProperties;
 import com.vicinc.gamedaytmbackend.domain.ActivityActionType;
 import com.vicinc.gamedaytmbackend.domain.ActivityLog;
-import com.vicinc.gamedaytmbackend.domain.BuiltInRoundType;
 import com.vicinc.gamedaytmbackend.domain.GameRound;
 import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundStatus;
 import com.vicinc.gamedaytmbackend.domain.RoundSubmission;
-import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
+import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.AdjustMonopolyRequest;
 import com.vicinc.gamedaytmbackend.dto.AdjustPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateUserRequest;
+import com.vicinc.gamedaytmbackend.dto.CustomActivityRequest;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.HostMutationResponse;
 import com.vicinc.gamedaytmbackend.dto.HostUserDto;
@@ -25,7 +25,6 @@ import com.vicinc.gamedaytmbackend.dto.UpdatePasswordRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateSecretMissionRequest;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
-import com.vicinc.gamedaytmbackend.repository.ActivityLogRepository;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundSubmissionRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
@@ -42,23 +41,23 @@ public class HostService {
 
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
-    private final ActivityLogRepository activityLogRepository;
     private final RoundSubmissionRepository roundSubmissionRepository;
+    private final ActivityLogService activityLogService;
     private final PasswordEncoder passwordEncoder;
     private final AppProperties appProperties;
 
     public HostService(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
-            ActivityLogRepository activityLogRepository,
             RoundSubmissionRepository roundSubmissionRepository,
+            ActivityLogService activityLogService,
             PasswordEncoder passwordEncoder,
             AppProperties appProperties
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
-        this.activityLogRepository = activityLogRepository;
         this.roundSubmissionRepository = roundSubmissionRepository;
+        this.activityLogService = activityLogService;
         this.passwordEncoder = passwordEncoder;
         this.appProperties = appProperties;
     }
@@ -90,7 +89,8 @@ public class HostService {
                 ? request.monopolyCash()
                 : appProperties.getSeed().getDefaultMonopolyCash());
         user.setSecretMission(trimToNull(request.secretMission()));
-        user.setSecretMissionStatus(SecretMissionStatus.ACTIVE);
+        user.setSecretMissionStatus(request.secretMissionStatus());
+        user.setMetadataJson(trimToNull(request.metadataJson()));
         user.setIsActive(true);
 
         return DtoMapper.toHostUser(userAccountRepository.save(user));
@@ -112,7 +112,7 @@ public class HostService {
         if (request.secretMission() != null) {
             user.setSecretMission(trimToNull(request.secretMission()));
         }
-        if (request.secretMissionStatus() != null) {
+        if (request.secretMissionStatus() != null && !request.secretMissionStatus().isBlank()) {
             user.setSecretMissionStatus(request.secretMissionStatus());
         }
 
@@ -122,27 +122,13 @@ public class HostService {
         }
 
         UserAccount savedUser = userAccountRepository.save(user);
-
-        String detail;
-        if (request.reason() != null && !request.reason().isBlank()) {
-            detail = request.reason().trim();
-        } else if (request.secretMissionStatus() != null) {
-            detail = "Geheime opdracht status: " + request.secretMissionStatus()
-                    + (bonusPoints != 0 ? " (" + formatSigned(bonusPoints) + " pts)" : "");
-        } else {
-            detail = "Geheime opdracht bijgewerkt door de Host";
-        }
-
-        ActivityLog log = new ActivityLog();
-        log.setTargetUserId(savedUser.getId());
-        log.setTargetDisplayName(savedUser.getDisplayName());
-        log.setActionType(ActivityActionType.SECRET_MISSION_UPDATED);
-        log.setTitle("Geheime opdracht — " + savedUser.getDisplayName());
-        log.setDetail(detail);
-        log.setPointsDelta(bonusPoints);
-        log.setMonopolyDelta(0);
-
-        ActivityLog savedLog = activityLogRepository.save(log);
+        ActivityLog savedLog = activityLogService.logSecretMissionUpdated(
+                savedUser,
+                savedUser.getSecretMissionStatus(),
+                bonusPoints,
+                request.reason(),
+                request.metadataJson()
+        );
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
     }
 
@@ -155,16 +141,12 @@ public class HostService {
         user.setScore(user.getScore() + delta);
         UserAccount savedUser = userAccountRepository.save(user);
 
-        ActivityLog log = new ActivityLog();
-        log.setTargetUserId(savedUser.getId());
-        log.setTargetDisplayName(savedUser.getDisplayName());
-        log.setActionType(delta >= 0 ? ActivityActionType.POINTS_AWARDED : ActivityActionType.POINTS_DEDUCTED);
-        log.setTitle(formatSigned(delta) + " pts — " + savedUser.getDisplayName());
-        log.setDetail(request.reason().trim());
-        log.setPointsDelta(delta);
-        log.setMonopolyDelta(0);
-
-        ActivityLog savedLog = activityLogRepository.save(log);
+        ActivityLog savedLog = activityLogService.logPointsChange(
+                savedUser,
+                delta,
+                request.reason(),
+                request.metadataJson()
+        );
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
     }
 
@@ -181,17 +163,12 @@ public class HostService {
         user.setMonopolyCash(updated);
         UserAccount savedUser = userAccountRepository.save(user);
 
-        String formattedCash = actualDelta >= 0 ? "+€" + actualDelta : "-€" + Math.abs(actualDelta);
-        ActivityLog log = new ActivityLog();
-        log.setTargetUserId(savedUser.getId());
-        log.setTargetDisplayName(savedUser.getDisplayName());
-        log.setActionType(ActivityActionType.MONOPOLY_CHANGED);
-        log.setTitle("Monopoly " + formattedCash + " — " + savedUser.getDisplayName());
-        log.setDetail(request.reason().trim());
-        log.setPointsDelta(0);
-        log.setMonopolyDelta(actualDelta);
-
-        ActivityLog savedLog = activityLogRepository.save(log);
+        ActivityLog savedLog = activityLogService.logMonopolyChange(
+                savedUser,
+                actualDelta,
+                request.reason(),
+                request.metadataJson()
+        );
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
     }
 
@@ -221,29 +198,41 @@ public class HostService {
             savedUser = userAccountRepository.save(target);
         }
 
-        String prefix = isSabotage ? "SABOTAGE: " : "POWERUP: ";
-        String title = prefix + request.powerupName().trim()
-                + (savedUser != null ? " -> " + savedUser.getDisplayName() : "");
-
-        String detail = trimToNull(request.description());
-        if (detail == null) {
-            detail = (isSabotage ? "Sabotage" : "Powerup") + " geactiveerd door de Host";
-        }
-
-        ActivityLog log = new ActivityLog();
-        log.setTargetUserId(savedUser != null ? savedUser.getId() : null);
-        log.setTargetDisplayName(savedUser != null ? savedUser.getDisplayName() : null);
-        log.setActionType(isSabotage ? ActivityActionType.SABOTAGE_USED : ActivityActionType.POWERUP_USED);
-        log.setTitle(title);
-        log.setDetail(detail);
-        log.setPointsDelta(pointsDelta);
-        log.setMonopolyDelta(actualMonopolyDelta);
-
-        ActivityLog savedLog = activityLogRepository.save(log);
+        ActivityLog savedLog = activityLogService.logPowerupOrSabotage(
+                savedUser,
+                isSabotage,
+                request.actionType(),
+                request.powerupName(),
+                request.description(),
+                pointsDelta,
+                actualMonopolyDelta,
+                request.metadataJson()
+        );
         return new HostMutationResponse(
                 savedUser != null ? DtoMapper.toHostUser(savedUser) : null,
                 DtoMapper.toActivityLog(savedLog)
         );
+    }
+
+    @Transactional
+    public ActivityLogDto logCustomActivity(CustomActivityRequest request) {
+        UserAccount target = null;
+        if (request.targetUserId() != null) {
+            target = userAccountRepository.findById(request.targetUserId())
+                    .orElseThrow(() -> ApiException.notFound("Target user not found: " + request.targetUserId()));
+        }
+
+        ActivityLog savedLog = activityLogService.logEvent(
+                target != null ? target.getId() : null,
+                target != null ? target.getDisplayName() : null,
+                request.actionType(),
+                request.title(),
+                request.detail(),
+                request.pointsDelta(),
+                request.monopolyDelta(),
+                request.metadataJson()
+        );
+        return DtoMapper.toActivityLog(savedLog);
     }
 
     @Transactional(readOnly = true)
@@ -256,28 +245,27 @@ public class HostService {
 
     @Transactional
     public GameRoundDto createRound(CreateRoundRequest request) {
-        RoundStatus status = request.status() != null ? request.status() : RoundStatus.UPCOMING;
-        boolean deactivateOthers = request.deactivateOtherActiveRounds() == null || request.deactivateOtherActiveRounds();
-
-        if (status == RoundStatus.ACTIVE && deactivateOthers) {
-            finishOtherActiveRounds(null);
-        }
-
         GameRound round = new GameRound();
         round.setTitle(request.title().trim());
         round.setCategory(request.category());
         round.setDescription(trimToNull(request.description()));
         round.setExternalUrl(trimToNull(request.externalUrl()));
-        round.setBuiltInType(request.builtInType() != null ? request.builtInType() : BuiltInRoundType.NONE);
+        round.setBuiltInType(request.builtInType());
         round.setScenarioPrompt(trimToNull(request.scenarioPrompt()));
-        round.setStatus(status);
+        round.setConfigJson(trimToNull(request.configJson()));
+        round.setStatus(request.status());
         round.setSortOrder(request.sortOrder() != null ? request.sortOrder() : 0);
 
+        boolean deactivateOthers = request.deactivateOtherActiveRounds() == null || request.deactivateOtherActiveRounds();
+        if (RoundStatus.ACTIVE.name().equalsIgnoreCase(round.getStatus()) && deactivateOthers) {
+            finishOtherActiveRounds(null);
+        }
+
         GameRound saved = gameRoundRepository.save(round);
-        if (status == RoundStatus.ACTIVE) {
-            logRoundEvent(saved, ActivityActionType.ROUND_STARTED, "Ronde gestart: " + saved.getTitle());
-        } else if (status == RoundStatus.FINISHED) {
-            logRoundEvent(saved, ActivityActionType.ROUND_FINISHED, "Ronde afgerond: " + saved.getTitle());
+        if (RoundStatus.ACTIVE.name().equalsIgnoreCase(saved.getStatus())) {
+            activityLogService.logRoundEvent(saved, ActivityActionType.ROUND_STARTED.name(), "Ronde gestart: " + saved.getTitle());
+        } else if (RoundStatus.FINISHED.name().equalsIgnoreCase(saved.getStatus())) {
+            activityLogService.logRoundEvent(saved, ActivityActionType.ROUND_FINISHED.name(), "Ronde afgerond: " + saved.getTitle());
         }
 
         return DtoMapper.toGameRound(saved);
@@ -288,7 +276,7 @@ public class HostService {
         GameRound round = gameRoundRepository.findById(roundId)
                 .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
 
-        RoundStatus previousStatus = round.getStatus();
+        String previousStatus = round.getStatus();
 
         if (request.title() != null) {
             if (request.title().isBlank()) {
@@ -296,7 +284,7 @@ public class HostService {
             }
             round.setTitle(request.title().trim());
         }
-        if (request.category() != null) {
+        if (request.category() != null && !request.category().isBlank()) {
             round.setCategory(request.category());
         }
         if (request.description() != null) {
@@ -305,31 +293,38 @@ public class HostService {
         if (request.externalUrl() != null) {
             round.setExternalUrl(trimToNull(request.externalUrl()));
         }
-        if (request.builtInType() != null) {
+        if (request.builtInType() != null && !request.builtInType().isBlank()) {
             round.setBuiltInType(request.builtInType());
         }
         if (request.scenarioPrompt() != null) {
             round.setScenarioPrompt(trimToNull(request.scenarioPrompt()));
         }
+        if (request.configJson() != null) {
+            round.setConfigJson(trimToNull(request.configJson()));
+        }
         if (request.sortOrder() != null) {
             round.setSortOrder(request.sortOrder());
         }
-        if (request.status() != null) {
+        if (request.status() != null && !request.status().isBlank()) {
             round.setStatus(request.status());
         }
 
         boolean deactivateOthers = request.deactivateOtherActiveRounds() == null || request.deactivateOtherActiveRounds();
-        if (round.getStatus() == RoundStatus.ACTIVE && previousStatus != RoundStatus.ACTIVE && deactivateOthers) {
+        if (RoundStatus.ACTIVE.name().equalsIgnoreCase(round.getStatus())
+                && !RoundStatus.ACTIVE.name().equalsIgnoreCase(previousStatus)
+                && deactivateOthers) {
             finishOtherActiveRounds(round.getId());
         }
 
         GameRound saved = gameRoundRepository.save(round);
 
-        if (saved.getStatus() != previousStatus) {
-            if (saved.getStatus() == RoundStatus.ACTIVE) {
-                logRoundEvent(saved, ActivityActionType.ROUND_STARTED, "Ronde gestart: " + saved.getTitle());
-            } else if (saved.getStatus() == RoundStatus.FINISHED) {
-                logRoundEvent(saved, ActivityActionType.ROUND_FINISHED, "Ronde afgerond: " + saved.getTitle());
+        if (!saved.getStatus().equalsIgnoreCase(previousStatus)) {
+            if (RoundStatus.ACTIVE.name().equalsIgnoreCase(saved.getStatus())) {
+                activityLogService.logRoundEvent(saved, ActivityActionType.ROUND_STARTED.name(), "Ronde gestart: " + saved.getTitle());
+            } else if (RoundStatus.FINISHED.name().equalsIgnoreCase(saved.getStatus())) {
+                activityLogService.logRoundEvent(saved, ActivityActionType.ROUND_FINISHED.name(), "Ronde afgerond: " + saved.getTitle());
+            } else {
+                activityLogService.logRoundEvent(saved, ActivityActionType.GENERAL.name(), "Ronde status (" + saved.getStatus() + "): " + saved.getTitle());
             }
         }
 
@@ -367,19 +362,14 @@ public class HostService {
         submission.setScoredAt(Instant.now());
         RoundSubmission savedSubmission = roundSubmissionRepository.save(submission);
 
-        String roundTitle = submission.getRound().getTitle();
-        String notePart = savedSubmission.getHostNote() != null ? " — \"" + savedSubmission.getHostNote() + "\"" : "";
-
-        ActivityLog log = new ActivityLog();
-        log.setTargetUserId(savedUser.getId());
-        log.setTargetDisplayName(savedUser.getDisplayName());
-        log.setActionType(ActivityActionType.SUBMISSION_SCORED);
-        log.setTitle(formatSigned(delta) + " pts (" + roundTitle + ") — " + savedUser.getDisplayName());
-        log.setDetail("Inzending beoordeeld met " + newPoints + " pts" + notePart);
-        log.setPointsDelta(delta);
-        log.setMonopolyDelta(0);
-
-        ActivityLog savedLog = activityLogRepository.save(log);
+        ActivityLog savedLog = activityLogService.logSubmissionScored(
+                savedUser,
+                submission.getRound(),
+                newPoints,
+                delta,
+                savedSubmission.getHostNote(),
+                request.metadataJson()
+        );
 
         return new ScoreSubmissionResponse(
                 DtoMapper.toSubmission(savedSubmission),
@@ -389,24 +379,15 @@ public class HostService {
     }
 
     private void finishOtherActiveRounds(UUID excludeRoundId) {
-        List<GameRound> activeRounds = gameRoundRepository.findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE);
+        List<GameRound> activeRounds = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE.name());
         for (GameRound other : activeRounds) {
             if (excludeRoundId == null || !other.getId().equals(excludeRoundId)) {
                 other.setStatus(RoundStatus.FINISHED);
                 gameRoundRepository.save(other);
-                logRoundEvent(other, ActivityActionType.ROUND_FINISHED, "Ronde afgerond: " + other.getTitle());
+                activityLogService.logRoundEvent(other, ActivityActionType.ROUND_FINISHED.name(), "Ronde afgerond: " + other.getTitle());
             }
         }
-    }
-
-    private void logRoundEvent(GameRound round, ActivityActionType type, String title) {
-        ActivityLog log = new ActivityLog();
-        log.setActionType(type);
-        log.setTitle(title);
-        log.setDetail(round.getDescription() != null ? round.getDescription() : round.getCategory().name());
-        log.setPointsDelta(0);
-        log.setMonopolyDelta(0);
-        activityLogRepository.save(log);
     }
 
     private static String trimToNull(String value) {
@@ -415,9 +396,5 @@ public class HostService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static String formatSigned(int value) {
-        return value >= 0 ? "+" + value : String.valueOf(value);
     }
 }

@@ -2,6 +2,7 @@ package com.vicinc.gamedaytmbackend.domain;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -23,9 +24,8 @@ public class ActivityLog {
     @Column(name = "target_display_name", length = 100)
     private String targetDisplayName;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "action_type", nullable = false, length = 40)
-    private ActivityActionType actionType;
+    @Column(name = "action_type", nullable = false, length = 64)
+    private String actionType = ActivityActionType.GENERAL.name();
 
     @Column(nullable = false, length = 200)
     private String title;
@@ -39,6 +39,9 @@ public class ActivityLog {
     @Column(name = "monopoly_delta", nullable = false)
     private Integer monopolyDelta = 0;
 
+    @Column(name = "metadata_json", columnDefinition = "TEXT")
+    private String metadataJson;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -47,6 +50,9 @@ public class ActivityLog {
 
     @PrePersist
     protected void onCreate() {
+        if (this.actionType == null || this.actionType.isBlank()) {
+            this.actionType = ActivityActionType.GENERAL.name();
+        }
         if (this.pointsDelta == null) {
             this.pointsDelta = 0;
         }
@@ -82,12 +88,20 @@ public class ActivityLog {
         this.targetDisplayName = targetDisplayName;
     }
 
-    public ActivityActionType getActionType() {
+    public String getActionType() {
         return actionType;
     }
 
+    public void setActionType(String actionType) {
+        if (actionType == null || actionType.isBlank()) {
+            this.actionType = ActivityActionType.GENERAL.name();
+        } else {
+            this.actionType = actionType.trim().toUpperCase(Locale.ROOT);
+        }
+    }
+
     public void setActionType(ActivityActionType actionType) {
-        this.actionType = actionType;
+        this.actionType = actionType == null ? ActivityActionType.GENERAL.name() : actionType.name();
     }
 
     public String getTitle() {
@@ -120,6 +134,14 @@ public class ActivityLog {
 
     public void setMonopolyDelta(Integer monopolyDelta) {
         this.monopolyDelta = monopolyDelta;
+    }
+
+    public String getMetadataJson() {
+        return metadataJson;
+    }
+
+    public void setMetadataJson(String metadataJson) {
+        this.metadataJson = metadataJson;
     }
 
     public Instant getCreatedAt() {

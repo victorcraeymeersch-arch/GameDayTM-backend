@@ -50,7 +50,7 @@ public class PlayerService {
         }
 
         GameRound activeRoundEntity = gameRoundRepository
-                .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE)
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE.name())
                 .stream()
                 .findFirst()
                 .orElse(null);
@@ -88,12 +88,13 @@ public class PlayerService {
         GameRound round = gameRoundRepository.findById(roundId)
                 .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
 
-        if (round.getStatus() != RoundStatus.ACTIVE) {
+        if (!RoundStatus.ACTIVE.name().equalsIgnoreCase(round.getStatus())) {
             throw ApiException.badRequest("Submissions are only allowed when the round status is ACTIVE");
         }
 
         boolean replaceExisting = request.replaceExisting() == null || request.replaceExisting();
         String trimmedContent = request.content().trim();
+        String metadataJson = trimToNull(request.metadataJson());
 
         if (replaceExisting) {
             List<RoundSubmission> existing = roundSubmissionRepository
@@ -104,6 +105,9 @@ public class PlayerService {
                     throw ApiException.conflict("Your submission for this round has already been scored by the host");
                 }
                 latest.setContent(trimmedContent);
+                if (metadataJson != null) {
+                    latest.setMetadataJson(metadataJson);
+                }
                 RoundSubmission saved = roundSubmissionRepository.save(latest);
                 return DtoMapper.toSubmission(saved);
             }
@@ -113,6 +117,7 @@ public class PlayerService {
         submission.setRound(round);
         submission.setUser(user);
         submission.setContent(trimmedContent);
+        submission.setMetadataJson(metadataJson);
         RoundSubmission saved = roundSubmissionRepository.save(submission);
         return DtoMapper.toSubmission(saved);
     }
@@ -127,5 +132,13 @@ public class PlayerService {
             throw ApiException.unauthorized("User account is deactivated");
         }
         return user;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

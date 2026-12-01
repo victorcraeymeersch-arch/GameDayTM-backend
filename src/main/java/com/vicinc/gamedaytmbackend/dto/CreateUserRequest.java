@@ -24,6 +24,8 @@ public record CreateUserRequest(
         String badge,
         Integer score,
         Integer monopolyCash,
-        String secretMission
+        String secretMission,
+        String secretMissionStatus,
+        String metadataJson
 ) {
 }

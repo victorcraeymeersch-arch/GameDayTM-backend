@@ -386,6 +386,113 @@ class GameDayIntegrationTests {
                 .doesNotContain("Win een ronde met precies 1 punt verschil");
     }
 
+    @Test
+    void extensibleTypesMetadataJsonAndCustomActivityWorkWithoutSchemaChanges() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        String playerToken = loginAndGetToken("alex", "alex123");
+
+        // 1. Creating a round with omitted optional fields falls back to defaults (CUSTOM, NONE, UPCOMING)
+        mockMvc.perform(post("/api/host/rounds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "Vrije Keuze Mini-Game"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("CUSTOM"))
+                .andExpect(jsonPath("$.builtInType").value("NONE"))
+                .andExpect(jsonPath("$.status").value("UPCOMING"));
+
+        // 2. Creating a round with brand-new future category, builtInType, and configJson succeeds
+        MvcResult customRoundRes = mockMvc.perform(post("/api/host/rounds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "Trivia Blitz Finale",
+                                  "category": "QUIZ_ARENA",
+                                  "builtInType": "TRIVIA_BLITZ",
+                                  "status": "ACTIVE",
+                                  "configJson": "{\\"secondsPerQuestion\\":15,\\"doublePointsFinal\\":true}",
+                                  "sortOrder": 99
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("QUIZ_ARENA"))
+                .andExpect(jsonPath("$.builtInType").value("TRIVIA_BLITZ"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.configJson").value("{\"secondsPerQuestion\":15,\"doublePointsFinal\":true}"))
+                .andReturn();
+
+        UUID customRoundId = UUID.fromString(objectMapper.readTree(customRoundRes.getResponse().getContentAsString())
+                .get("id").asString());
+
+        // 3. Player can submit with optional metadataJson
+        mockMvc.perform(post("/api/player/rounds/" + customRoundId + "/submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + playerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "content": "Antwoord B: De Eiffeltoren",
+                                  "metadataJson": "{\\"responseTimeMs\\":1420,\\"confidence\\":0.95}"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.metadataJson").value("{\"responseTimeMs\":1420,\"confidence\":0.95}"));
+
+        // 4. Player cannot call POST /api/host/activity (403 Forbidden)
+        mockMvc.perform(post("/api/host/activity")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + playerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "actionType": "WHEEL_SPIN",
+                                  "title": "Illegal Spin"
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+
+        // 5. Host can log a brand-new custom actionType + metadataJson
+        mockMvc.perform(post("/api/host/activity")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "actionType": "WHEEL_SPIN",
+                                  "title": "Rad van Fortuin gedraaid!",
+                                  "detail": "Dubbele punten actief voor de volgende ronde",
+                                  "metadataJson": "{\\"multiplier\\":2,\\"wheelSegment\\":\\"DOUBLE_XP\\"}"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.actionType").value("WHEEL_SPIN"))
+                .andExpect(jsonPath("$.metadataJson").value("{\"multiplier\":2,\"wheelSegment\":\"DOUBLE_XP\"}"));
+
+        // 6. Re-running seeder never overwrites existing modified user score or active custom round
+        var alexBefore = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow();
+        int originalScore = alexBefore.getScore();
+        alexBefore.setScore(999);
+        userAccountRepository.save(alexBefore);
+
+        try {
+            databaseSeeder.run(new DefaultApplicationArguments());
+
+            var alexAfter = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow();
+            assertThat(alexAfter.getScore()).isEqualTo(999);
+
+            mockMvc.perform(get("/api/public/overview"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeRound.id").value(customRoundId.toString()))
+                    .andExpect(jsonPath("$.recentActivity[0].actionType").value("WHEEL_SPIN"));
+        } finally {
+            var alexRestore = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow();
+            alexRestore.setScore(originalScore);
+            userAccountRepository.save(alexRestore);
+        }
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

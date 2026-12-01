@@ -11,6 +11,7 @@ public record AdjustMonopolyRequest(
         Integer delta,
         @NotBlank(message = "reason is required")
         String reason,
-        Boolean allowNegative
+        Boolean allowNegative,
+        String metadataJson
 ) {
 }

@@ -6,11 +6,13 @@ import java.util.UUID;
 public record TriggerPowerupRequest(
         UUID targetUserId,
         Boolean isSabotage,
+        String actionType,
         @NotBlank(message = "powerupName is required")
         String powerupName,
         String description,
         Integer pointsDelta,
         Integer monopolyDelta,
-        Boolean allowNegativeMonopoly
+        Boolean allowNegativeMonopoly,
+        String metadataJson
 ) {
 }

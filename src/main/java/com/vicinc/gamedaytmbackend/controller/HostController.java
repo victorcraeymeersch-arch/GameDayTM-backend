@@ -1,9 +1,11 @@
 package com.vicinc.gamedaytmbackend.controller;
 
+import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.AdjustMonopolyRequest;
 import com.vicinc.gamedaytmbackend.dto.AdjustPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateUserRequest;
+import com.vicinc.gamedaytmbackend.dto.CustomActivityRequest;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.HostMutationResponse;
 import com.vicinc.gamedaytmbackend.dto.HostUserDto;
@@ -84,6 +86,12 @@ public class HostController {
     @PostMapping("/powerups")
     public HostMutationResponse triggerPowerup(@Valid @RequestBody TriggerPowerupRequest request) {
         return hostService.triggerPowerup(request);
+    }
+
+    @PostMapping("/activity")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ActivityLogDto logCustomActivity(@Valid @RequestBody CustomActivityRequest request) {
+        return hostService.logCustomActivity(request);
     }
 
     @GetMapping("/rounds")

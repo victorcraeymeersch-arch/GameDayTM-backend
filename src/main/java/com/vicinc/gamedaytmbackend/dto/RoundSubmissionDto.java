@@ -13,6 +13,7 @@ public record RoundSubmissionDto(
         String avatarColor,
         String badge,
         String content,
+        String metadataJson,
         Integer pointsAwarded,
         String hostNote,
         Instant createdAt,

@@ -1,7 +1,6 @@
 package com.vicinc.gamedaytmbackend.dto;
 
 import com.vicinc.gamedaytmbackend.domain.Role;
-import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -15,7 +14,8 @@ public record HostUserDto(
         Integer score,
         Integer monopolyCash,
         String secretMission,
-        SecretMissionStatus secretMissionStatus,
+        String secretMissionStatus,
+        String metadataJson,
         Boolean isActive,
         Instant createdAt
 ) {

@@ -1,6 +1,7 @@
 package com.vicinc.gamedaytmbackend.domain;
 
 public enum ActivityActionType {
+    GENERAL,
     POINTS_AWARDED,
     POINTS_DEDUCTED,
     MONOPOLY_CHANGED,

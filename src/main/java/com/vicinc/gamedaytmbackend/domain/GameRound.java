@@ -2,6 +2,7 @@ package com.vicinc.gamedaytmbackend.domain;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -20,9 +21,8 @@ public class GameRound {
     @Column(nullable = false, length = 150)
     private String title;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 30)
-    private RoundCategory category;
+    @Column(nullable = false, length = 64)
+    private String category = RoundCategory.CUSTOM.name();
 
     @Column(columnDefinition = "TEXT")
     private String description;
@@ -30,16 +30,17 @@ public class GameRound {
     @Column(name = "external_url", length = 500)
     private String externalUrl;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "built_in_type", nullable = false, length = 30)
-    private BuiltInRoundType builtInType = BuiltInRoundType.NONE;
+    @Column(name = "built_in_type", nullable = false, length = 64)
+    private String builtInType = BuiltInRoundType.NONE.name();
 
     @Column(name = "scenario_prompt", columnDefinition = "TEXT")
     private String scenarioPrompt;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
-    private RoundStatus status = RoundStatus.UPCOMING;
+    @Column(name = "config_json", columnDefinition = "TEXT")
+    private String configJson;
+
+    @Column(nullable = false, length = 32)
+    private String status = RoundStatus.UPCOMING.name();
 
     @Column(name = "sort_order", nullable = false)
     private Integer sortOrder = 0;
@@ -52,11 +53,14 @@ public class GameRound {
 
     @PrePersist
     protected void onCreate() {
-        if (this.builtInType == null) {
-            this.builtInType = BuiltInRoundType.NONE;
+        if (this.category == null || this.category.isBlank()) {
+            this.category = RoundCategory.CUSTOM.name();
         }
-        if (this.status == null) {
-            this.status = RoundStatus.UPCOMING;
+        if (this.builtInType == null || this.builtInType.isBlank()) {
+            this.builtInType = BuiltInRoundType.NONE.name();
+        }
+        if (this.status == null || this.status.isBlank()) {
+            this.status = RoundStatus.UPCOMING.name();
         }
         if (this.sortOrder == null) {
             this.sortOrder = 0;
@@ -82,12 +86,16 @@ public class GameRound {
         this.title = title;
     }
 
-    public RoundCategory getCategory() {
+    public String getCategory() {
         return category;
     }
 
+    public void setCategory(String category) {
+        this.category = normalizeType(category, RoundCategory.CUSTOM.name());
+    }
+
     public void setCategory(RoundCategory category) {
-        this.category = category;
+        this.category = category == null ? RoundCategory.CUSTOM.name() : category.name();
     }
 
     public String getDescription() {
@@ -106,12 +114,16 @@ public class GameRound {
         this.externalUrl = externalUrl;
     }
 
-    public BuiltInRoundType getBuiltInType() {
+    public String getBuiltInType() {
         return builtInType;
     }
 
+    public void setBuiltInType(String builtInType) {
+        this.builtInType = normalizeType(builtInType, BuiltInRoundType.NONE.name());
+    }
+
     public void setBuiltInType(BuiltInRoundType builtInType) {
-        this.builtInType = builtInType;
+        this.builtInType = builtInType == null ? BuiltInRoundType.NONE.name() : builtInType.name();
     }
 
     public String getScenarioPrompt() {
@@ -122,12 +134,24 @@ public class GameRound {
         this.scenarioPrompt = scenarioPrompt;
     }
 
-    public RoundStatus getStatus() {
+    public String getConfigJson() {
+        return configJson;
+    }
+
+    public void setConfigJson(String configJson) {
+        this.configJson = configJson;
+    }
+
+    public String getStatus() {
         return status;
     }
 
+    public void setStatus(String status) {
+        this.status = normalizeType(status, RoundStatus.UPCOMING.name());
+    }
+
     public void setStatus(RoundStatus status) {
-        this.status = status;
+        this.status = status == null ? RoundStatus.UPCOMING.name() : status.name();
     }
 
     public Integer getSortOrder() {
@@ -144,5 +168,12 @@ public class GameRound {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    private static String normalizeType(String value, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 }

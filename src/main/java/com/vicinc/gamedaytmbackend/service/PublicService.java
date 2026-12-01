@@ -7,7 +7,6 @@ import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.LeaderboardEntryDto;
 import com.vicinc.gamedaytmbackend.dto.PublicOverviewResponse;
-import com.vicinc.gamedaytmbackend.repository.ActivityLogRepository;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import java.util.ArrayList;
@@ -20,16 +19,16 @@ public class PublicService {
 
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
-    private final ActivityLogRepository activityLogRepository;
+    private final ActivityLogService activityLogService;
 
     public PublicService(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
-            ActivityLogRepository activityLogRepository
+            ActivityLogService activityLogService
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
-        this.activityLogRepository = activityLogRepository;
+        this.activityLogService = activityLogService;
     }
 
     @Transactional(readOnly = true)
@@ -46,14 +45,11 @@ public class PublicService {
                 .toList();
 
         GameRoundDto activeRound = rounds.stream()
-                .filter(r -> r.status() == RoundStatus.ACTIVE)
+                .filter(r -> RoundStatus.ACTIVE.name().equalsIgnoreCase(r.status()))
                 .findFirst()
                 .orElse(null);
 
-        List<ActivityLogDto> recentActivity = activityLogRepository.findTop30ByOrderByCreatedAtDesc()
-                .stream()
-                .map(DtoMapper::toActivityLog)
-                .toList();
+        List<ActivityLogDto> recentActivity = activityLogService.getRecentActivity();
 
         return new PublicOverviewResponse(leaderboard, activeRound, rounds, recentActivity);
     }

@@ -1,11 +1,10 @@
 package com.vicinc.gamedaytmbackend.dto;
 
-import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
-
 public record UpdateSecretMissionRequest(
         String secretMission,
-        SecretMissionStatus secretMissionStatus,
+        String secretMissionStatus,
         Integer bonusPoints,
-        String reason
+        String reason,
+        String metadataJson
 ) {
 }
