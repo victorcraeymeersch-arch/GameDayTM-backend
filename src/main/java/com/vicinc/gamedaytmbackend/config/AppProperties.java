@@ -9,7 +9,7 @@ public class AppProperties {
 
     private String jwtSecret;
     private String hostAdminKey;
-    private String allowedOrigins = "http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
+    private String allowedOrigins = "https://shimmering-wisp-762a8b.netlify.app,http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
     private long sessionDurationHours = 24;
     private Seed seed = new Seed();
 
@@ -39,12 +39,40 @@ public class AppProperties {
 
     public List<String> getAllowedOriginList() {
         if (allowedOrigins == null || allowedOrigins.isBlank()) {
-            return List.of("http://localhost:3000", "http://localhost:5173");
+            return List.of(
+                    "https://shimmering-wisp-762a8b.netlify.app",
+                    "http://localhost:3000",
+                    "http://localhost:5173"
+            );
         }
-        return Arrays.stream(allowedOrigins.split(","))
-                .map(String::trim)
+        List<String> parsed = Arrays.stream(allowedOrigins.split(","))
+                .map(AppProperties::sanitizeOrigin)
                 .filter(s -> !s.isEmpty())
+                .distinct()
                 .toList();
+
+        return parsed.isEmpty()
+                ? List.of("https://shimmering-wisp-762a8b.netlify.app", "http://localhost:3000", "http://localhost:5173")
+                : parsed;
+    }
+
+    public static String sanitizeOrigin(String rawOrigin) {
+        if (rawOrigin == null) {
+            return "";
+        }
+        String cleaned = rawOrigin.trim();
+        // Strip accidental JSON-array brackets or surrounding quotes
+        while (!cleaned.isEmpty() && (cleaned.startsWith("[") || cleaned.startsWith("\"") || cleaned.startsWith("'"))) {
+            cleaned = cleaned.substring(1).trim();
+        }
+        while (!cleaned.isEmpty() && (cleaned.endsWith("]") || cleaned.endsWith("\"") || cleaned.endsWith("'"))) {
+            cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+        }
+        // Strip trailing slashes so origin matches browser Origin header (no path/slash)
+        while (cleaned.endsWith("/")) {
+            cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+        }
+        return cleaned;
     }
 
     public long getSessionDurationHours() {

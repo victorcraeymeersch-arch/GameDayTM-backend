@@ -60,13 +60,27 @@ class GameDayIntegrationTests {
                 .andExpect(jsonPath("$.service").value("GameDayTM-backend"));
 
         mockMvc.perform(options("/api/public/overview")
-                        .header(HttpHeaders.ORIGIN, "https://gameday.netlify.app")
+                        .header(HttpHeaders.ORIGIN, "https://shimmering-wisp-762a8b.netlify.app")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, X-Host-Key, Content-Type"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://gameday.netlify.app"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://shimmering-wisp-762a8b.netlify.app"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, containsString("GET")))
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("Authorization")))
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("X-Host-Key")));
+
+        // Public overview must return 200 OK with CORS headers even if an invalid/stale Bearer token is sent
+        mockMvc.perform(get("/api/public/overview")
+                        .header(HttpHeaders.ORIGIN, "https://shimmering-wisp-762a8b.netlify.app")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-stale-token"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://shimmering-wisp-762a8b.netlify.app"));
+
+        // Error responses (401) must also include CORS headers
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.ORIGIN, "https://shimmering-wisp-762a8b.netlify.app"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "https://shimmering-wisp-762a8b.netlify.app"));
     }
 
     @Test
