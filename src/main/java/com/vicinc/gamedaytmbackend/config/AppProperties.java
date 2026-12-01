@@ -1,15 +1,25 @@
 package com.vicinc.gamedaytmbackend.config;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "gameday")
 public class AppProperties {
 
+    public static final String NETLIFY_FRONTEND_ORIGIN = "https://shimmering-wisp-762a8b.netlify.app";
+    private static final List<String> DEFAULT_DEV_ORIGINS = List.of(
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://localhost:4173",
+            "http://127.0.0.1:5173"
+    );
+
     private String jwtSecret;
     private String hostAdminKey;
-    private String allowedOrigins = "https://shimmering-wisp-762a8b.netlify.app,http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
+    private String allowedOrigins = NETLIFY_FRONTEND_ORIGIN + ",http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
     private long sessionDurationHours = 24;
     private Seed seed = new Seed();
 
@@ -38,22 +48,23 @@ public class AppProperties {
     }
 
     public List<String> getAllowedOriginList() {
-        if (allowedOrigins == null || allowedOrigins.isBlank()) {
-            return List.of(
-                    "https://shimmering-wisp-762a8b.netlify.app",
-                    "http://localhost:3000",
-                    "http://localhost:5173"
-            );
-        }
-        List<String> parsed = Arrays.stream(allowedOrigins.split(","))
-                .map(AppProperties::sanitizeOrigin)
-                .filter(s -> !s.isEmpty())
-                .distinct()
-                .toList();
+        Set<String> origins = new LinkedHashSet<>();
 
-        return parsed.isEmpty()
-                ? List.of("https://shimmering-wisp-762a8b.netlify.app", "http://localhost:3000", "http://localhost:5173")
-                : parsed;
+        if (allowedOrigins != null && !allowedOrigins.isBlank()) {
+            Arrays.stream(allowedOrigins.split("[,;\\s]+"))
+                    .map(AppProperties::sanitizeOrigin)
+                    .filter(s -> !s.isEmpty())
+                    .forEach(origins::add);
+        }
+
+        if (origins.isEmpty()) {
+            origins.add(NETLIFY_FRONTEND_ORIGIN);
+            origins.addAll(DEFAULT_DEV_ORIGINS);
+        } else if (!origins.contains("*")) {
+            origins.add(NETLIFY_FRONTEND_ORIGIN);
+        }
+
+        return List.copyOf(origins);
     }
 
     public static String sanitizeOrigin(String rawOrigin) {
@@ -61,14 +72,12 @@ public class AppProperties {
             return "";
         }
         String cleaned = rawOrigin.trim();
-        // Strip accidental JSON-array brackets or surrounding quotes
         while (!cleaned.isEmpty() && (cleaned.startsWith("[") || cleaned.startsWith("\"") || cleaned.startsWith("'"))) {
             cleaned = cleaned.substring(1).trim();
         }
         while (!cleaned.isEmpty() && (cleaned.endsWith("]") || cleaned.endsWith("\"") || cleaned.endsWith("'"))) {
             cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
         }
-        // Strip trailing slashes so origin matches browser Origin header (no path/slash)
         while (cleaned.endsWith("/")) {
             cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
         }

@@ -18,4 +18,15 @@ class AppPropertiesTests {
                 "https://gameday.netlify.app"
         );
     }
+
+    @Test
+    void alwaysIncludesNetlifyOriginEvenIfAllowedOriginsOnlyContainsLocalhost() {
+        AppProperties props = new AppProperties();
+        props.setAllowedOrigins("http://localhost:5173");
+
+        assertThat(props.getAllowedOriginList()).containsExactly(
+                "http://localhost:5173",
+                "https://shimmering-wisp-762a8b.netlify.app"
+        );
+    }
 }

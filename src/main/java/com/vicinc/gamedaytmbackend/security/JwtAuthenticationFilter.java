@@ -49,11 +49,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        String path = request.getServletPath();
+        return isPublicPath(request.getServletPath()) || isPublicPath(request.getRequestURI());
+    }
+
+    private static boolean isPublicPath(String path) {
         if (path == null || path.isEmpty()) {
-            path = request.getRequestURI();
-        }
-        if (path == null) {
             return false;
         }
         return path.equals("/api/health")
