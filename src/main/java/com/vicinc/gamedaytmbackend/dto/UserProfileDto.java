@@ -1,6 +1,7 @@
 package com.vicinc.gamedaytmbackend.dto;
 
 import com.vicinc.gamedaytmbackend.domain.Role;
+import java.util.Map;
 import java.util.UUID;
 
 public record UserProfileDto(
@@ -14,6 +15,16 @@ public record UserProfileDto(
         Integer monopolyCash,
         String secretMission,
         String secretMissionStatus,
-        String metadataJson
+        String metadataJson,
+        Integer playerNumber,
+        String email,
+        Integer age,
+        String bio,
+        Map<String, String> socialLinks,
+        Object gamePreferences,
+        Object gameExperience,
+        Boolean allowNameChange,
+        Boolean secretMissionHidden,
+        Boolean acceptedTerms
 ) {
 }

@@ -911,6 +911,474 @@ class GameDayIntegrationTests {
         }
     }
 
+    @Test
+    void publicStatsStreamHeartbeatsAndHostDashboardWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID alexId = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow().getId();
+        UUID hostId = userAccountRepository.findByUsernameIgnoreCase("host").orElseThrow().getId();
+        UUID replayId = null;
+
+        try {
+            // 1. Public leaderboard supports ?limit and exposes playerNumber without leaking HOST or secrets
+            MvcResult limitedRes = mockMvc.perform(get("/api/public/leaderboard?limit=3"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(3)))
+                    .andExpect(jsonPath("$[0].playerNumber").isNumber())
+                    .andExpect(jsonPath("$[*].username", not(hasItem("host"))))
+                    .andReturn();
+            assertThat(limitedRes.getResponse().getContentAsString()).doesNotContain("secretMission");
+
+            // 2. Public player stats returns progression + roundHistory without leaking email or secretMission
+            MvcResult statsRes = mockMvc.perform(get("/api/public/players/" + alexId + "/stats"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.userId").value(alexId.toString()))
+                    .andExpect(jsonPath("$.playerNumber").isNumber())
+                    .andExpect(jsonPath("$.rank").isNumber())
+                    .andExpect(jsonPath("$.scoreProgression").isArray())
+                    .andExpect(jsonPath("$.roundHistory").isArray())
+                    .andReturn();
+            String statsBody = statsRes.getResponse().getContentAsString();
+            assertThat(statsBody).doesNotContain("secretMission");
+            assertThat(statsBody).doesNotContain("passwordHash");
+            assertThat(statsBody).doesNotContain("activationToken");
+
+            // Host is excluded from public player stats
+            mockMvc.perform(get("/api/public/players/" + hostId + "/stats"))
+                    .andExpect(status().isNotFound());
+
+            // 3. Stream configuration defaults + anonymous viewer heartbeat + replay creation
+            mockMvc.perform(get("/api/public/stream"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.youtubeUrl").value(containsString("UCpWJZw_9IhkxYit9y1lpvHQ")))
+                    .andExpect(jsonPath("$.twitchUrl").value(containsString("vicsoffyt")))
+                    .andExpect(jsonPath("$.streamMode").value("OFFLINE_REPLAY"))
+                    .andExpect(jsonPath("$.isLive").value(false));
+
+            String s1 = "viewer-" + UUID.randomUUID();
+            String s2 = "viewer-" + UUID.randomUUID();
+            mockMvc.perform(post("/api/public/stream/heartbeat")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"viewerSessionId\":\"" + s1 + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.viewerSessionId").value(s1))
+                    .andExpect(jsonPath("$.activeViewerCount").value(greaterThanOrEqualTo(1)));
+
+            mockMvc.perform(post("/api/public/stream/heartbeat")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"viewerSessionId\":\"" + s2 + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeViewerCount").value(greaterThanOrEqualTo(2)));
+
+            MvcResult replayRes = mockMvc.perform(post("/api/host/stream/replays")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Weekend Finale Replay",
+                                      "platform": "YOUTUBE",
+                                      "videoUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                      "durationSeconds": 5400,
+                                      "isLatest": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.isLatest").value(true))
+                    .andReturn();
+            replayId = UUID.fromString(objectMapper.readTree(replayRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(patch("/api/host/stream")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "mode": "LIVE_BOTH",
+                                      "streamTitle": "GameDay Finale Live!",
+                                      "viewerBoost": 10
+                                    }
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.isLive").value(true))
+                    .andExpect(jsonPath("$.mode").value("LIVE_BOTH"))
+                    .andExpect(jsonPath("$.viewerBoost").value(10));
+
+            mockMvc.perform(get("/api/public/stream"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.isLive").value(true))
+                    .andExpect(jsonPath("$.streamMode").value("LIVE_BOTH"))
+                    .andExpect(jsonPath("$.displayViewerCount").value(greaterThanOrEqualTo(12)))
+                    .andExpect(jsonPath("$.latestStream.id").value(replayId.toString()))
+                    .andExpect(jsonPath("$.pastStreams", hasSize(greaterThanOrEqualTo(1))));
+
+            // 4. HOST can access their own /api/player/me dashboard and toggle secretMissionHidden
+            mockMvc.perform(get("/api/player/me")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.role").value("HOST"))
+                    .andExpect(jsonPath("$.leaderboard[*].username", not(hasItem("host"))));
+
+            mockMvc.perform(patch("/api/player/me/secret-mission-visibility")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"hidden\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.secretMissionHidden").value(true));
+        } finally {
+            mockMvc.perform(patch("/api/player/me/secret-mission-visibility")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"hidden\":false}"));
+            mockMvc.perform(patch("/api/host/stream")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"mode\":\"OFFLINE_REPLAY\",\"viewerBoost\":0}"));
+            if (replayId != null) {
+                mockMvc.perform(delete("/api/host/stream/replays/" + replayId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+        }
+    }
+
+    @Test
+    void templatesSmartPickPastGamesDurationAndCloneWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID alexId = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow().getId();
+        UUID samId = userAccountRepository.findByUsernameIgnoreCase("sam").orElseThrow().getId();
+        int alexBefore = userAccountRepository.findById(alexId).orElseThrow().getScore();
+
+        UUID originalActiveRoundId = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(com.vicinc.gamedaytmbackend.domain.RoundStatus.ACTIVE.name())
+                .stream()
+                .findFirst()
+                .map(com.vicinc.gamedaytmbackend.domain.GameRound::getId)
+                .orElse(null);
+
+        UUID templateId = null;
+        UUID savedTemplateId = null;
+        UUID startedRoundId = null;
+        UUID clonedRoundId = null;
+
+        try {
+            // 1. Starter templates are seeded; host can create & update a template
+            mockMvc.perform(get("/api/host/templates")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(6))));
+
+            MvcResult tplRes = mockMvc.perform(post("/api/host/templates")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Skribbl Blitz",
+                                      "category": "CUSTOM_GAME",
+                                      "builtInType": "EMBED_URL",
+                                      "gameUrl": "https://skribbl.io",
+                                      "defaultDurationSeconds": 180,
+                                      "pointsDistributionJson": "{\\"1st\\":25,\\"2nd\\":15}",
+                                      "tags": "drawing,party,fast"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.title").value("Skribbl Blitz"))
+                    .andReturn();
+            templateId = UUID.fromString(objectMapper.readTree(tplRes.getResponse().getContentAsString()).get("id").asString());
+
+            // 2. Smart pick players never returns HOST and respects count
+            mockMvc.perform(post("/api/host/smart-pick-players")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"count\":2,\"prioritizeLessPlayed\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.selectedPlayers", hasSize(2)))
+                    .andExpect(jsonPath("$.selectedPlayerIds", hasSize(2)))
+                    .andExpect(jsonPath("$.selectedPlayers[*].role", not(hasItem("HOST"))));
+
+            // 3. Start round from template with lobbyUrl, roomCode, and assigned playerIds
+            MvcResult startedRes = mockMvc.perform(post("/api/host/templates/" + templateId + "/start")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "lobbyUrl": "https://skribbl.io/?room123",
+                                      "roomCode": "ROOM123",
+                                      "playerIds": ["%s", "%s"]
+                                    }
+                                    """.formatted(alexId, samId)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.lobbyUrl").value("https://skribbl.io/?room123"))
+                    .andExpect(jsonPath("$.roomCode").value("ROOM123"))
+                    .andExpect(jsonPath("$.assignedPlayerIds", hasSize(2)))
+                    .andExpect(jsonPath("$.startedAt").isNotEmpty())
+                    .andReturn();
+            startedRoundId = UUID.fromString(objectMapper.readTree(startedRes.getResponse().getContentAsString()).get("id").asString());
+
+            // Award points to Alex in that round, then finish it -> tracks duration & MVP
+            mockMvc.perform(post("/api/host/rounds/" + startedRoundId + "/scores")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"userId": "%s", "points": 25, "note": "Beste tekenaar"}
+                                    """.formatted(alexId)))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(patch("/api/host/rounds/" + startedRoundId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"FINISHED\",\"autoScoringEnabled\":false}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.finishedAt").isNotEmpty())
+                    .andExpect(jsonPath("$.durationSeconds").isNumber());
+
+            mockMvc.perform(get("/api/host/rounds/past")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].round.id").value(startedRoundId.toString()))
+                    .andExpect(jsonPath("$[0].roundMvp.userId").value(alexId.toString()))
+                    .andExpect(jsonPath("$[0].roundMvp.points").value(25));
+
+            // 4. Save round as template does NOT copy roomCode/lobbyUrl/players
+            MvcResult savedTplRes = mockMvc.perform(post("/api/host/rounds/" + startedRoundId + "/save-as-template")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.title").value("Skribbl Blitz"))
+                    .andReturn();
+            String savedTplBody = savedTplRes.getResponse().getContentAsString();
+            assertThat(savedTplBody).doesNotContain("ROOM123");
+            savedTemplateId = UUID.fromString(objectMapper.readTree(savedTplBody).get("id").asString());
+
+            // 5. Smart pick game avoids recently played title unless themeMode is set
+            mockMvc.perform(post("/api/host/rounds/smart-pick-game")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"excludeLastN\":3}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.historyAvoided").value(true))
+                    .andExpect(jsonPath("$.selectedTemplate.title").value(not("Skribbl Blitz")));
+
+            mockMvc.perform(post("/api/host/rounds/smart-pick-game")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"themeMode\":\"drawing\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.themeModeActive").value(true))
+                    .andExpect(jsonPath("$.selectedTemplate.title").value("Skribbl Blitz"));
+
+            // 6. Clone round creates a fresh round with optional overrides
+            MvcResult cloneRes = mockMvc.perform(post("/api/host/rounds/" + startedRoundId + "/clone")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"title\":\"Skribbl Blitz Rematch\",\"roomCode\":\"REMATCH1\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.title").value("Skribbl Blitz Rematch"))
+                    .andExpect(jsonPath("$.roomCode").value("REMATCH1"))
+                    .andReturn();
+            clonedRoundId = UUID.fromString(objectMapper.readTree(cloneRes.getResponse().getContentAsString()).get("id").asString());
+        } finally {
+            var alexRestore = userAccountRepository.findById(alexId).orElseThrow();
+            alexRestore.setScore(alexBefore);
+            userAccountRepository.save(alexRestore);
+
+            for (UUID rId : new UUID[]{clonedRoundId, startedRoundId}) {
+                if (rId != null) {
+                    mockMvc.perform(delete("/api/host/rounds/" + rId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+                }
+            }
+            for (UUID tId : new UUID[]{savedTemplateId, templateId}) {
+                if (tId != null) {
+                    mockMvc.perform(delete("/api/host/templates/" + tId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+                }
+            }
+            if (originalActiveRoundId != null) {
+                mockMvc.perform(patch("/api/host/rounds/" + originalActiveRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"));
+            }
+        }
+    }
+
+    @Test
+    void inviteActivationTermsNameChangeApprovalAndSettingsWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID invitedUserId = null;
+
+        try {
+            // 1. Host invites a player via email/link -> pendingActivation=true, cannot login yet
+            MvcResult inviteRes = mockMvc.perform(post("/api/host/players/invite")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "eva_test",
+                                      "displayName": "Eva",
+                                      "email": "eva@example.com",
+                                      "allowNameChange": false
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.user.pendingActivation").value(true))
+                    .andExpect(jsonPath("$.activationToken").isNotEmpty())
+                    .andExpect(jsonPath("$.activationUrl").value(containsString("/activate?token=")))
+                    .andReturn();
+
+            JsonNode inviteJson = objectMapper.readTree(inviteRes.getResponse().getContentAsString());
+            invitedUserId = UUID.fromString(inviteJson.get("user").get("id").asString());
+            String activationToken = inviteJson.get("activationToken").asString();
+
+            // Inspect token before activation
+            mockMvc.perform(get("/api/auth/activate?token=" + activationToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.valid").value(true))
+                    .andExpect(jsonPath("$.username").value("eva_test"))
+                    .andExpect(jsonPath("$.playerNumber").isNumber());
+
+            // Activation without acceptedTerms=true fails with 400
+            mockMvc.perform(post("/api/auth/activate")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "token": "%s",
+                                      "displayName": "Eva Nieuw",
+                                      "password": "evaPassword123",
+                                      "acceptedTerms": false
+                                    }
+                                    """.formatted(activationToken)))
+                    .andExpect(status().isBadRequest());
+
+            // Activation with acceptedTerms=true returns valid 24h JWT + activates account
+            MvcResult actRes = mockMvc.perform(post("/api/auth/activate")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "token": "%s",
+                                      "displayName": "Eva Pro",
+                                      "password": "evaPassword123",
+                                      "age": 23,
+                                      "bio": "Altijd klaar voor Trivia",
+                                      "acceptedTerms": true
+                                    }
+                                    """.formatted(activationToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andExpect(jsonPath("$.user.displayName").value("Eva Pro"))
+                    .andExpect(jsonPath("$.user.acceptedTerms").value(true))
+                    .andReturn();
+
+            String evaToken = objectMapper.readTree(actRes.getResponse().getContentAsString()).get("token").asString();
+
+            // 2. Player edits profile fields via /api/settings/profile
+            mockMvc.perform(patch("/api/settings/profile")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "age": 24,
+                                      "bio": "Minecraft en Quiz fan",
+                                      "socialLinks": {"twitch": "https://twitch.tv/evapro", "discord": "evapro#1234"},
+                                      "gamePreferences": {"favoriteGames": ["Minecraft", "Trivia"], "experience": "Pro"}
+                                    }
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.age").value(24))
+                    .andExpect(jsonPath("$.socialLinks.twitch").value("https://twitch.tv/evapro"));
+
+            // Reflected on public player stats (without leaking email)
+            MvcResult evaStats = mockMvc.perform(get("/api/public/players/" + invitedUserId + "/stats"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.age").value(24))
+                    .andExpect(jsonPath("$.bio").value("Minecraft en Quiz fan"))
+                    .andExpect(jsonPath("$.socialLinks.twitch").value("https://twitch.tv/evapro"))
+                    .andReturn();
+            assertThat(evaStats.getResponse().getContentAsString()).doesNotContain("eva@example.com");
+
+            // 3. Name change blocked (403) when allowNameChange=false
+            mockMvc.perform(post("/api/settings/name-change-request")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestedDisplayName\":\"Eva X\",\"reason\":\"Wil nieuwe naam\"}"))
+                    .andExpect(status().isForbidden());
+
+            // Host enables allowNameChange=true -> Player submits -> Host approves
+            mockMvc.perform(patch("/api/host/players/" + invitedUserId + "/settings")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"allowNameChange\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.allowNameChange").value(true));
+
+            MvcResult reqRes = mockMvc.perform(post("/api/settings/name-change-request")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestedDisplayName\":\"Eva X\",\"reason\":\"Show naam\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.status").value("PENDING"))
+                    .andReturn();
+            UUID nameReqId = UUID.fromString(objectMapper.readTree(reqRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(get("/api/host/name-change-requests?status=PENDING")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].id", hasItem(nameReqId.toString())));
+
+            mockMvc.perform(post("/api/host/name-change-requests/" + nameReqId + "/approve")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"hostNote\":\"Akkoord!\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("APPROVED"));
+
+            assertThat(userAccountRepository.findById(invitedUserId).orElseThrow().getDisplayName()).isEqualTo("Eva X");
+
+            // 4. Player password change validates currentPassword
+            mockMvc.perform(post("/api/settings/password")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"currentPassword\":\"wrongPass\",\"newPassword\":\"newPass123\"}"))
+                    .andExpect(status().isBadRequest());
+
+            mockMvc.perform(post("/api/settings/password")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"currentPassword\":\"evaPassword123\",\"newPassword\":\"newPass123\"}"))
+                    .andExpect(status().isOk());
+
+            loginAndGetToken("eva_test", "newPass123");
+
+            // 5. Clear personal data wipes personal fields & picks random nickname
+            mockMvc.perform(post("/api/settings/clear-personal-data")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.profile.age").isEmpty())
+                    .andExpect(jsonPath("$.profile.bio").isEmpty())
+                    .andExpect(jsonPath("$.profile.email").isEmpty())
+                    .andExpect(jsonPath("$.profile.user.displayName").value(not("Eva X")));
+
+            // 6. Last HOST cannot delete own account (409)
+            mockMvc.perform(delete("/api/settings/account")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isConflict());
+
+            // 7. Player can delete own account -> token immediately unusable
+            mockMvc.perform(delete("/api/settings/account")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/settings/me")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + evaToken))
+                    .andExpect(status().isUnauthorized());
+
+            assertThat(userAccountRepository.findById(invitedUserId)).isEmpty();
+            invitedUserId = null;
+        } finally {
+            if (invitedUserId != null && userAccountRepository.existsById(invitedUserId)) {
+                mockMvc.perform(delete("/api/host/players/" + invitedUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+        }
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

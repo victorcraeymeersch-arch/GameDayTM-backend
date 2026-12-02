@@ -2,6 +2,7 @@ package com.vicinc.gamedaytmbackend.dto;
 
 import com.vicinc.gamedaytmbackend.domain.Role;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 public record HostUserDto(
@@ -17,6 +18,17 @@ public record HostUserDto(
         String secretMissionStatus,
         String metadataJson,
         Boolean isActive,
-        Instant createdAt
+        Instant createdAt,
+        Integer playerNumber,
+        String email,
+        Integer age,
+        String bio,
+        Map<String, String> socialLinks,
+        Object gamePreferences,
+        Boolean allowNameChange,
+        Boolean secretMissionHidden,
+        Boolean pendingActivation,
+        Boolean acceptedTerms,
+        Instant activatedAt
 ) {
 }

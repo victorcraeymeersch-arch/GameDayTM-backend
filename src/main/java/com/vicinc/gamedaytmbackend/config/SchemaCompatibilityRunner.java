@@ -38,6 +38,50 @@ public class SchemaCompatibilityRunner implements ApplicationRunner {
                 "UPDATE activity_logs SET undone = false WHERE undone IS NULL",
                 "backfill activity_logs.undone"
         );
+        safeUpdate(
+                "UPDATE user_accounts SET allow_name_change = false WHERE allow_name_change IS NULL",
+                "backfill user_accounts.allow_name_change"
+        );
+        safeUpdate(
+                "UPDATE user_accounts SET secret_mission_hidden = false WHERE secret_mission_hidden IS NULL",
+                "backfill user_accounts.secret_mission_hidden"
+        );
+        safeUpdate(
+                "UPDATE user_accounts SET pending_activation = false WHERE pending_activation IS NULL",
+                "backfill user_accounts.pending_activation"
+        );
+        safeUpdate(
+                "UPDATE user_accounts SET accepted_terms = false WHERE accepted_terms IS NULL",
+                "backfill user_accounts.accepted_terms"
+        );
+        backfillPlayerNumbers();
+    }
+
+    private void backfillPlayerNumbers() {
+        try {
+            Integer maxNum = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(MAX(player_number), 0) FROM user_accounts WHERE role = 'PLAYER'",
+                    Integer.class
+            );
+            int nextNum = (maxNum != null ? maxNum : 0) + 1;
+            var missingIds = jdbcTemplate.queryForList(
+                    "SELECT id FROM user_accounts WHERE role = 'PLAYER' AND player_number IS NULL ORDER BY created_at ASC, username ASC",
+                    Object.class
+            );
+            int updated = 0;
+            for (Object idObj : missingIds) {
+                updated += jdbcTemplate.update(
+                        "UPDATE user_accounts SET player_number = ? WHERE id = ?",
+                        nextNum++,
+                        idObj
+                );
+            }
+            if (updated > 0) {
+                log.info("Schema compatibility assigned player_number to {} existing player(s)", updated);
+            }
+        } catch (Exception ex) {
+            log.warn("Schema compatibility step 'backfill player_number' skipped: {}", ex.getMessage());
+        }
     }
 
     private void safeUpdate(String sql, String label) {

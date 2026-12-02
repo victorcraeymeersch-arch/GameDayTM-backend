@@ -5,25 +5,45 @@ import com.vicinc.gamedaytmbackend.dto.AdjustMonopolyRequest;
 import com.vicinc.gamedaytmbackend.dto.AdjustPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.ApplySuggestedScoresRequest;
 import com.vicinc.gamedaytmbackend.dto.BulkRoundScoresRequest;
+import com.vicinc.gamedaytmbackend.dto.CloneRoundRequest;
+import com.vicinc.gamedaytmbackend.dto.CreatePastStreamRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateUserRequest;
 import com.vicinc.gamedaytmbackend.dto.CustomActivityRequest;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
+import com.vicinc.gamedaytmbackend.dto.GameTemplateDto;
+import com.vicinc.gamedaytmbackend.dto.GameTemplateRequest;
 import com.vicinc.gamedaytmbackend.dto.HostMutationResponse;
 import com.vicinc.gamedaytmbackend.dto.HostRoundLiveResponse;
 import com.vicinc.gamedaytmbackend.dto.HostUserDto;
+import com.vicinc.gamedaytmbackend.dto.InvitePlayerRequest;
+import com.vicinc.gamedaytmbackend.dto.InvitePlayerResponse;
+import com.vicinc.gamedaytmbackend.dto.NameChangeRequestDto;
+import com.vicinc.gamedaytmbackend.dto.PastGameSummaryDto;
+import com.vicinc.gamedaytmbackend.dto.PastStreamDto;
+import com.vicinc.gamedaytmbackend.dto.ReviewNameChangeRequest;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.dto.RoundTimerRequest;
 import com.vicinc.gamedaytmbackend.dto.ScoreSubmissionRequest;
 import com.vicinc.gamedaytmbackend.dto.ScoreSubmissionResponse;
+import com.vicinc.gamedaytmbackend.dto.SmartPickGameRequest;
+import com.vicinc.gamedaytmbackend.dto.SmartPickGameResponse;
+import com.vicinc.gamedaytmbackend.dto.SmartPickPlayersRequest;
+import com.vicinc.gamedaytmbackend.dto.SmartPickPlayersResponse;
+import com.vicinc.gamedaytmbackend.dto.StartRoundFromTemplateRequest;
+import com.vicinc.gamedaytmbackend.dto.StreamSettingsDto;
 import com.vicinc.gamedaytmbackend.dto.TriggerPowerupRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdatePasswordRequest;
+import com.vicinc.gamedaytmbackend.dto.UpdatePlayerSettingsByHostRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateSecretMissionRequest;
+import com.vicinc.gamedaytmbackend.dto.UpdateStreamSettingsRequest;
 import com.vicinc.gamedaytmbackend.dto.UpsertRoundScoreRequest;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
 import com.vicinc.gamedaytmbackend.service.HostService;
+import com.vicinc.gamedaytmbackend.service.StreamService;
+import com.vicinc.gamedaytmbackend.service.TemplateAndSmartPickService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -47,9 +67,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class HostController {
 
     private final HostService hostService;
+    private final TemplateAndSmartPickService templateAndSmartPickService;
+    private final StreamService streamService;
 
-    public HostController(HostService hostService) {
+    public HostController(
+            HostService hostService,
+            TemplateAndSmartPickService templateAndSmartPickService,
+            StreamService streamService
+    ) {
         this.hostService = hostService;
+        this.templateAndSmartPickService = templateAndSmartPickService;
+        this.streamService = streamService;
     }
 
     @GetMapping({"/users", "/players"})
@@ -61,6 +89,60 @@ public class HostController {
     @ResponseStatus(HttpStatus.CREATED)
     public HostUserDto createUser(@Valid @RequestBody CreateUserRequest request) {
         return hostService.createUser(request);
+    }
+
+    @PostMapping({"/users/invite", "/players/invite"})
+    @ResponseStatus(HttpStatus.CREATED)
+    public InvitePlayerResponse invitePlayer(@Valid @RequestBody InvitePlayerRequest request) {
+        return hostService.invitePlayer(request);
+    }
+
+    @PostMapping({"/users/{userId}/resend-activation", "/players/{userId}/resend-activation"})
+    public InvitePlayerResponse resendActivation(@PathVariable UUID userId) {
+        return hostService.resendActivation(userId);
+    }
+
+    @PatchMapping({
+            "/users/{userId}/settings",
+            "/players/{userId}/settings",
+            "/users/{userId}/allow-name-change",
+            "/players/{userId}/allow-name-change"
+    })
+    public HostUserDto updatePlayerSettings(
+            @PathVariable UUID userId,
+            @RequestBody UpdatePlayerSettingsByHostRequest request
+    ) {
+        return hostService.updatePlayerSettingsByHost(userId, request);
+    }
+
+    @GetMapping("/name-change-requests")
+    public List<NameChangeRequestDto> listNameChangeRequests(
+            @RequestParam(value = "status", required = false) String status
+    ) {
+        return hostService.listNameChangeRequests(status);
+    }
+
+    @PostMapping("/name-change-requests/{requestId}/approve")
+    public NameChangeRequestDto approveNameChangeRequest(
+            @PathVariable UUID requestId,
+            @RequestBody(required = false) ReviewNameChangeRequest request
+    ) {
+        return hostService.approveNameChangeRequest(requestId, request);
+    }
+
+    @PostMapping("/name-change-requests/{requestId}/reject")
+    public NameChangeRequestDto rejectNameChangeRequest(
+            @PathVariable UUID requestId,
+            @RequestBody(required = false) ReviewNameChangeRequest request
+    ) {
+        return hostService.rejectNameChangeRequest(requestId, request);
+    }
+
+    @PostMapping({"/smart-pick-players", "/players/smart-pick"})
+    public SmartPickPlayersResponse smartPickPlayers(
+            @RequestBody(required = false) SmartPickPlayersRequest request
+    ) {
+        return templateAndSmartPickService.smartPickPlayers(request);
     }
 
     @RequestMapping(
@@ -131,9 +213,54 @@ public class HostController {
         return hostService.undoLastActivity();
     }
 
+    @GetMapping("/templates")
+    public List<GameTemplateDto> listTemplates() {
+        return templateAndSmartPickService.listTemplates();
+    }
+
+    @PostMapping("/templates")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GameTemplateDto createTemplate(@Valid @RequestBody GameTemplateRequest request) {
+        return templateAndSmartPickService.createTemplate(request);
+    }
+
+    @RequestMapping(value = "/templates/{templateId}", method = {RequestMethod.PATCH, RequestMethod.PUT})
+    public GameTemplateDto updateTemplate(
+            @PathVariable UUID templateId,
+            @Valid @RequestBody GameTemplateRequest request
+    ) {
+        return templateAndSmartPickService.updateTemplate(templateId, request);
+    }
+
+    @DeleteMapping("/templates/{templateId}")
+    public Map<String, Object> deleteTemplate(@PathVariable UUID templateId) {
+        return templateAndSmartPickService.deleteTemplate(templateId);
+    }
+
+    @PostMapping("/templates/{templateId}/start")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GameRoundDto startRoundFromTemplate(
+            @PathVariable UUID templateId,
+            @RequestBody(required = false) StartRoundFromTemplateRequest request
+    ) {
+        return hostService.startRoundFromTemplate(templateId, request);
+    }
+
+    @PostMapping({"/rounds/smart-pick-game", "/templates/smart-pick"})
+    public SmartPickGameResponse smartPickGame(
+            @RequestBody(required = false) SmartPickGameRequest request
+    ) {
+        return templateAndSmartPickService.smartPickGame(request);
+    }
+
     @GetMapping("/rounds")
     public List<GameRoundDto> listRounds() {
         return hostService.listRounds();
+    }
+
+    @GetMapping({"/rounds/past", "/rounds/history"})
+    public List<PastGameSummaryDto> listPastGames() {
+        return hostService.listPastGames();
     }
 
     @PostMapping("/rounds")
@@ -148,6 +275,21 @@ public class HostController {
             @RequestBody UpdateRoundRequest request
     ) {
         return hostService.updateRound(roundId, request);
+    }
+
+    @PostMapping("/rounds/{roundId}/clone")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GameRoundDto cloneRound(
+            @PathVariable UUID roundId,
+            @RequestBody(required = false) CloneRoundRequest request
+    ) {
+        return hostService.cloneRound(roundId, request);
+    }
+
+    @PostMapping("/rounds/{roundId}/save-as-template")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GameTemplateDto saveRoundAsTemplate(@PathVariable UUID roundId) {
+        return templateAndSmartPickService.saveRoundAsTemplate(hostService.getRoundEntity(roundId));
     }
 
     @DeleteMapping("/rounds/{roundId}")
@@ -203,5 +345,42 @@ public class HostController {
             @Valid @RequestBody ScoreSubmissionRequest request
     ) {
         return hostService.scoreSubmission(submissionId, request);
+    }
+
+    @GetMapping("/stream")
+    public StreamSettingsDto getStreamSettings() {
+        return streamService.getStreamSettings();
+    }
+
+    @RequestMapping(value = "/stream", method = {RequestMethod.PATCH, RequestMethod.PUT})
+    public StreamSettingsDto updateStreamSettings(@RequestBody UpdateStreamSettingsRequest request) {
+        return streamService.updateStreamSettings(request);
+    }
+
+    @GetMapping({"/stream/replays", "/stream/past-streams"})
+    public List<PastStreamDto> listPastStreams() {
+        return streamService.listPastStreams();
+    }
+
+    @PostMapping({"/stream/replays", "/stream/past-streams"})
+    @ResponseStatus(HttpStatus.CREATED)
+    public PastStreamDto createPastStream(@Valid @RequestBody CreatePastStreamRequest request) {
+        return streamService.createPastStream(request);
+    }
+
+    @RequestMapping(
+            value = {"/stream/replays/{replayId}", "/stream/past-streams/{replayId}"},
+            method = {RequestMethod.PATCH, RequestMethod.PUT}
+    )
+    public PastStreamDto updatePastStream(
+            @PathVariable UUID replayId,
+            @RequestBody CreatePastStreamRequest request
+    ) {
+        return streamService.updatePastStream(replayId, request);
+    }
+
+    @DeleteMapping({"/stream/replays/{replayId}", "/stream/past-streams/{replayId}"})
+    public Map<String, Object> deletePastStream(@PathVariable UUID replayId) {
+        return streamService.deletePastStream(replayId);
     }
 }

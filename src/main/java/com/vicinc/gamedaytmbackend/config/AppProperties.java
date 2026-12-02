@@ -20,7 +20,10 @@ public class AppProperties {
     private String jwtSecret;
     private String hostAdminKey;
     private String allowedOrigins = NETLIFY_FRONTEND_ORIGIN + ",http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
+    private String frontendUrl = NETLIFY_FRONTEND_ORIGIN;
+    private String mailFrom = "noreply@gamedaytm.local";
     private long sessionDurationHours = 24;
+    private Stream stream = new Stream();
     private Seed seed = new Seed();
 
     public String getJwtSecret() {
@@ -45,6 +48,31 @@ public class AppProperties {
 
     public void setAllowedOrigins(String allowedOrigins) {
         this.allowedOrigins = allowedOrigins;
+    }
+
+    public String getFrontendUrl() {
+        String cleaned = sanitizeOrigin(frontendUrl);
+        return cleaned.isEmpty() ? NETLIFY_FRONTEND_ORIGIN : cleaned;
+    }
+
+    public void setFrontendUrl(String frontendUrl) {
+        this.frontendUrl = frontendUrl;
+    }
+
+    public String getMailFrom() {
+        return mailFrom;
+    }
+
+    public void setMailFrom(String mailFrom) {
+        this.mailFrom = mailFrom;
+    }
+
+    public Stream getStream() {
+        return stream;
+    }
+
+    public void setStream(Stream stream) {
+        this.stream = stream != null ? stream : new Stream();
     }
 
     public List<String> getAllowedOriginList() {
@@ -98,6 +126,18 @@ public class AppProperties {
 
     public void setSeed(Seed seed) {
         this.seed = seed;
+    }
+
+    public static class Stream {
+        private long viewerWindowSeconds = 90;
+
+        public long getViewerWindowSeconds() {
+            return viewerWindowSeconds > 0 ? viewerWindowSeconds : 90;
+        }
+
+        public void setViewerWindowSeconds(long viewerWindowSeconds) {
+            this.viewerWindowSeconds = viewerWindowSeconds;
+        }
     }
 
     public static class Seed {

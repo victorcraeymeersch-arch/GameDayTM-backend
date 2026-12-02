@@ -8,10 +8,12 @@ import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.LeaderboardEntryDto;
 import com.vicinc.gamedaytmbackend.dto.PublicOverviewResponse;
+import com.vicinc.gamedaytmbackend.dto.PublicPlayerStatsResponse;
 import com.vicinc.gamedaytmbackend.dto.PublicRoundLiveResponse;
 import com.vicinc.gamedaytmbackend.dto.PublicStreamResponse;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
+import com.vicinc.gamedaytmbackend.dto.StreamSettingsDto;
 import com.vicinc.gamedaytmbackend.dto.VoteOptionSummaryDto;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
@@ -32,17 +34,89 @@ public class PublicService {
     private final GameRoundRepository gameRoundRepository;
     private final ActivityLogService activityLogService;
     private final RoundStandingsService roundStandingsService;
+    private final PlayerStatsService playerStatsService;
+    private final StreamService streamService;
 
     public PublicService(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
             ActivityLogService activityLogService,
-            RoundStandingsService roundStandingsService
+            RoundStandingsService roundStandingsService,
+            PlayerStatsService playerStatsService,
+            StreamService streamService
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
         this.activityLogService = activityLogService;
         this.roundStandingsService = roundStandingsService;
+        this.playerStatsService = playerStatsService;
+        this.streamService = streamService;
+    }
+
+    @Transactional(readOnly = true)
+    public List<LeaderboardEntryDto> getLeaderboard(Integer limit) {
+        List<UserAccount> players = userAccountRepository.findLeaderboard(Role.PLAYER);
+        GameRound activeRound = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE.name())
+                .stream()
+                .findFirst()
+                .orElse(null);
+        List<RoundScoreDto> activeRoundStandings = activeRound != null
+                ? roundStandingsService.getRoundLeaderboard(activeRound.getId())
+                : List.of();
+        List<LeaderboardEntryDto> full = buildLeaderboardWithRound(players, activeRoundStandings);
+        if (limit != null && limit > 0 && limit < full.size()) {
+            return full.subList(0, limit);
+        }
+        return full;
+    }
+
+    @Transactional(readOnly = true)
+    public PublicPlayerStatsResponse getPlayerStats(UUID playerId) {
+        UserAccount player = userAccountRepository.findById(playerId)
+                .orElseThrow(() -> ApiException.notFound("Speler niet gevonden: " + playerId));
+        if (player.getRole() != Role.PLAYER) {
+            throw ApiException.notFound("Speler niet gevonden: " + playerId);
+        }
+
+        List<UserAccount> players = userAccountRepository.findLeaderboard(Role.PLAYER);
+        Integer rank = null;
+        for (int i = 0; i < players.size(); i++) {
+            if (players.get(i).getId().equals(player.getId())) {
+                rank = i + 1;
+                break;
+            }
+        }
+
+        PlayerStatsService.PlayerStatsSummary stats = playerStatsService.buildStatsForUser(player);
+        Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(player.getSocialLinksJson());
+        Object gamePrefs = JsonProfileHelper.parseGamePreferences(player.getGamePreferencesJson());
+
+        return new PublicPlayerStatsResponse(
+                player.getId(),
+                player.getId(),
+                player.getPlayerNumber(),
+                player.getUsername(),
+                player.getDisplayName(),
+                player.getAvatarColor(),
+                player.getBadge(),
+                rank,
+                players.size(),
+                player.getScore() != null ? player.getScore() : 0,
+                player.getAge(),
+                player.getBio(),
+                socialLinks,
+                gamePrefs,
+                gamePrefs,
+                stats.roundsPlayed(),
+                stats.mvpCount(),
+                stats.winsCount(),
+                stats.bestRoundPoints(),
+                stats.averageRoundPoints(),
+                stats.scoreProgression(),
+                stats.roundHistory(),
+                player.getCreatedAt()
+        );
     }
 
     @Transactional(readOnly = true)
@@ -159,6 +233,8 @@ public class PublicService {
         int participantCount = snapshot != null ? snapshot.participatedCount() : 0;
         long totalVotes = snapshot != null ? snapshot.votes().size() : 0L;
 
+        StreamSettingsDto streamConfig = streamService.getStreamSettings();
+
         return new PublicStreamResponse(
                 topLeaderboard,
                 activeRound,
@@ -171,7 +247,18 @@ public class PublicService {
                 players.size(),
                 participantCount,
                 totalVotes,
-                Instant.now()
+                Instant.now(),
+                streamConfig.isLive(),
+                streamConfig.mode(),
+                streamConfig.streamTitle(),
+                streamConfig.streamDescription(),
+                streamConfig.youtubeUrl(),
+                streamConfig.twitchUrl(),
+                streamConfig.activeReplayId(),
+                streamConfig.activeViewerCount(),
+                streamConfig.displayViewerCount(),
+                streamConfig.latestStream(),
+                streamConfig.pastStreams()
         );
     }
 

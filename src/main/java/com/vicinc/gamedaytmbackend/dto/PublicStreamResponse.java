@@ -16,6 +16,17 @@ public record PublicStreamResponse(
         int totalPlayers,
         int activeRoundParticipants,
         long totalVotesInActiveRound,
-        Instant serverTime
+        Instant serverTime,
+        boolean isLive,
+        String streamMode,
+        String streamTitle,
+        String streamDescription,
+        String youtubeUrl,
+        String twitchUrl,
+        UUID activeReplayId,
+        long activeViewerCount,
+        long displayViewerCount,
+        PastStreamDto latestStream,
+        List<PastStreamDto> pastStreams
 ) {
 }

@@ -30,11 +30,20 @@ public class GameRound {
     @Column(name = "external_url", length = 500)
     private String externalUrl;
 
+    @Column(name = "lobby_url", length = 500)
+    private String lobbyUrl;
+
+    @Column(name = "room_code", length = 64)
+    private String roomCode;
+
     @Column(name = "built_in_type", nullable = false, length = 64)
     private String builtInType = BuiltInRoundType.NONE.name();
 
     @Column(name = "scenario_prompt", columnDefinition = "TEXT")
     private String scenarioPrompt;
+
+    @Column(name = "points_distribution_json", columnDefinition = "TEXT")
+    private String pointsDistributionJson;
 
     @Column(name = "config_json", columnDefinition = "TEXT")
     private String configJson;
@@ -62,6 +71,15 @@ public class GameRound {
 
     @Column(name = "ends_at")
     private Instant endsAt;
+
+    @Column(name = "finished_at")
+    private Instant finishedAt;
+
+    @Column(name = "template_id")
+    private UUID templateId;
+
+    @Column(name = "assigned_player_ids_json", columnDefinition = "TEXT")
+    private String assignedPlayerIdsJson;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -243,12 +261,68 @@ public class GameRound {
         this.startedAt = startedAt;
     }
 
+    public String getGameUrl() {
+        return externalUrl;
+    }
+
+    public void setGameUrl(String gameUrl) {
+        this.externalUrl = gameUrl;
+    }
+
+    public String getLobbyUrl() {
+        return lobbyUrl;
+    }
+
+    public void setLobbyUrl(String lobbyUrl) {
+        this.lobbyUrl = lobbyUrl;
+    }
+
+    public String getRoomCode() {
+        return roomCode;
+    }
+
+    public void setRoomCode(String roomCode) {
+        this.roomCode = roomCode;
+    }
+
+    public String getPointsDistributionJson() {
+        return pointsDistributionJson;
+    }
+
+    public void setPointsDistributionJson(String pointsDistributionJson) {
+        this.pointsDistributionJson = pointsDistributionJson;
+    }
+
     public Instant getEndsAt() {
         return endsAt;
     }
 
     public void setEndsAt(Instant endsAt) {
         this.endsAt = endsAt;
+    }
+
+    public Instant getFinishedAt() {
+        return finishedAt;
+    }
+
+    public void setFinishedAt(Instant finishedAt) {
+        this.finishedAt = finishedAt;
+    }
+
+    public UUID getTemplateId() {
+        return templateId;
+    }
+
+    public void setTemplateId(UUID templateId) {
+        this.templateId = templateId;
+    }
+
+    public String getAssignedPlayerIdsJson() {
+        return assignedPlayerIdsJson;
+    }
+
+    public void setAssignedPlayerIdsJson(String assignedPlayerIdsJson) {
+        this.assignedPlayerIdsJson = assignedPlayerIdsJson;
     }
 
     public Instant getCreatedAt() {

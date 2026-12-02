@@ -1,5 +1,6 @@
 package com.vicinc.gamedaytmbackend.dto;
 
+import java.util.Map;
 import java.util.UUID;
 
 public record LeaderboardEntryDto(
@@ -13,6 +14,12 @@ public record LeaderboardEntryDto(
         Integer score,
         Integer monopolyCash,
         Integer activeRoundPoints,
-        Integer activeRoundSuggestedPoints
+        Integer activeRoundSuggestedPoints,
+        Integer playerNumber,
+        Integer age,
+        String bio,
+        Map<String, String> socialLinks,
+        Object gamePreferences,
+        Object gameExperience
 ) {
 }

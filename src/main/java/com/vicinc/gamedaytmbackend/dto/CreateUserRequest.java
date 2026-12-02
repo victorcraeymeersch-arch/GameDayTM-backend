@@ -15,8 +15,7 @@ public record CreateUserRequest(
         @Size(max = 100, message = "Display name must be at most 100 characters")
         String displayName,
 
-        @NotBlank(message = "Password is required")
-        @Size(min = 3, max = 128, message = "Password must be at least 3 characters")
+        @Size(max = 128, message = "Password must be at most 128 characters")
         String password,
 
         Role role,
@@ -26,6 +25,11 @@ public record CreateUserRequest(
         Integer monopolyCash,
         String secretMission,
         String secretMissionStatus,
-        String metadataJson
+        String metadataJson,
+        String email,
+        Boolean allowNameChange,
+        Integer age,
+        String bio,
+        Boolean sendInvite
 ) {
 }

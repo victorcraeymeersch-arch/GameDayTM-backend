@@ -5,6 +5,8 @@ import com.vicinc.gamedaytmbackend.domain.ActivityActionType;
 import com.vicinc.gamedaytmbackend.domain.ActivityLog;
 import com.vicinc.gamedaytmbackend.domain.BuiltInRoundType;
 import com.vicinc.gamedaytmbackend.domain.GameRound;
+import com.vicinc.gamedaytmbackend.domain.GameTemplate;
+import com.vicinc.gamedaytmbackend.domain.NameChangeRequest;
 import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundScore;
 import com.vicinc.gamedaytmbackend.domain.RoundStatus;
@@ -15,6 +17,7 @@ import com.vicinc.gamedaytmbackend.dto.AdjustMonopolyRequest;
 import com.vicinc.gamedaytmbackend.dto.AdjustPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.ApplySuggestedScoresRequest;
 import com.vicinc.gamedaytmbackend.dto.BulkRoundScoresRequest;
+import com.vicinc.gamedaytmbackend.dto.CloneRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateUserRequest;
 import com.vicinc.gamedaytmbackend.dto.CustomActivityRequest;
@@ -22,26 +25,39 @@ import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.HostMutationResponse;
 import com.vicinc.gamedaytmbackend.dto.HostRoundLiveResponse;
 import com.vicinc.gamedaytmbackend.dto.HostUserDto;
+import com.vicinc.gamedaytmbackend.dto.InvitePlayerRequest;
+import com.vicinc.gamedaytmbackend.dto.InvitePlayerResponse;
+import com.vicinc.gamedaytmbackend.dto.NameChangeRequestDto;
+import com.vicinc.gamedaytmbackend.dto.PastGameSummaryDto;
+import com.vicinc.gamedaytmbackend.dto.ReviewNameChangeRequest;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.dto.RoundTimerRequest;
 import com.vicinc.gamedaytmbackend.dto.RoundVoteDto;
 import com.vicinc.gamedaytmbackend.dto.ScoreSubmissionRequest;
 import com.vicinc.gamedaytmbackend.dto.ScoreSubmissionResponse;
+import com.vicinc.gamedaytmbackend.dto.StartRoundFromTemplateRequest;
 import com.vicinc.gamedaytmbackend.dto.TriggerPowerupRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdatePasswordRequest;
+import com.vicinc.gamedaytmbackend.dto.UpdatePlayerSettingsByHostRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateRoundRequest;
 import com.vicinc.gamedaytmbackend.dto.UpdateSecretMissionRequest;
 import com.vicinc.gamedaytmbackend.dto.UpsertRoundScoreRequest;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
 import com.vicinc.gamedaytmbackend.repository.ActivityLogRepository;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
+import com.vicinc.gamedaytmbackend.repository.NameChangeRequestRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundScoreRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundSubmissionRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundVoteRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,6 +69,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class HostService {
+
+    private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
 
     private static final Set<String> AUTO_SCORABLE_MODES = Set.of(
             BuiltInRoundType.HOT_TAKE_VOTE.name(),
@@ -68,10 +86,13 @@ public class HostService {
     private final RoundSubmissionRepository roundSubmissionRepository;
     private final RoundScoreRepository roundScoreRepository;
     private final RoundVoteRepository roundVoteRepository;
+    private final NameChangeRequestRepository nameChangeRequestRepository;
     private final ActivityLogRepository activityLogRepository;
     private final ActivityLogService activityLogService;
     private final RoundStandingsService roundStandingsService;
     private final MinigameService minigameService;
+    private final TemplateAndSmartPickService templateAndSmartPickService;
+    private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
     private final AppProperties appProperties;
 
@@ -81,10 +102,13 @@ public class HostService {
             RoundSubmissionRepository roundSubmissionRepository,
             RoundScoreRepository roundScoreRepository,
             RoundVoteRepository roundVoteRepository,
+            NameChangeRequestRepository nameChangeRequestRepository,
             ActivityLogRepository activityLogRepository,
             ActivityLogService activityLogService,
             RoundStandingsService roundStandingsService,
             MinigameService minigameService,
+            TemplateAndSmartPickService templateAndSmartPickService,
+            EmailService emailService,
             PasswordEncoder passwordEncoder,
             AppProperties appProperties
     ) {
@@ -93,10 +117,13 @@ public class HostService {
         this.roundSubmissionRepository = roundSubmissionRepository;
         this.roundScoreRepository = roundScoreRepository;
         this.roundVoteRepository = roundVoteRepository;
+        this.nameChangeRequestRepository = nameChangeRequestRepository;
         this.activityLogRepository = activityLogRepository;
         this.activityLogService = activityLogService;
         this.roundStandingsService = roundStandingsService;
         this.minigameService = minigameService;
+        this.templateAndSmartPickService = templateAndSmartPickService;
+        this.emailService = emailService;
         this.passwordEncoder = passwordEncoder;
         this.appProperties = appProperties;
     }
@@ -123,13 +150,28 @@ public class HostService {
             throw ApiException.conflict("Username already exists: " + normalizedUsername);
         }
 
+        Role role = request.role() != null ? request.role() : Role.PLAYER;
+        boolean inviteFlow = (request.password() == null || request.password().isBlank())
+                || Boolean.TRUE.equals(request.sendInvite());
+        String email = trimToNull(request.email());
+
+        if (inviteFlow && (request.password() == null || request.password().isBlank()) && email == null) {
+            throw ApiException.badRequest("Password is required when not inviting via email");
+        }
+        if (request.password() != null && !request.password().isBlank() && request.password().length() < 3) {
+            throw ApiException.badRequest("Password must be at least 3 characters");
+        }
+
         UserAccount user = new UserAccount();
+        user.setPlayerNumber(nextPlayerNumber(role));
         user.setUsername(normalizedUsername);
         user.setDisplayName(request.displayName().trim());
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
-        user.setRole(request.role() != null ? request.role() : Role.PLAYER);
+        user.setEmail(email);
+        user.setRole(role);
         user.setAvatarColor(trimToNull(request.avatarColor()));
         user.setBadge(trimToNull(request.badge()));
+        user.setAge(request.age());
+        user.setBio(trimToNull(request.bio()));
         user.setScore(request.score() != null ? request.score() : 0);
         user.setMonopolyCash(request.monopolyCash() != null
                 ? request.monopolyCash()
@@ -137,9 +179,236 @@ public class HostService {
         user.setSecretMission(trimToNull(request.secretMission()));
         user.setSecretMissionStatus(request.secretMissionStatus());
         user.setMetadataJson(trimToNull(request.metadataJson()));
-        user.setIsActive(true);
+        user.setAllowNameChange(Boolean.TRUE.equals(request.allowNameChange()));
+        user.setSecretMissionHidden(false);
 
+        if (request.password() != null && !request.password().isBlank() && !Boolean.TRUE.equals(request.sendInvite())) {
+            user.setPasswordHash(passwordEncoder.encode(request.password()));
+            user.setPendingActivation(false);
+            user.setIsActive(true);
+            user.setAcceptedTerms(true);
+            user.setAcceptedTermsAt(Instant.now());
+            return DtoMapper.toHostUser(userAccountRepository.save(user));
+        }
+
+        // Pending activation invite flow
+        String token = generateActivationToken();
+        user.setPasswordHash(passwordEncoder.encode(UUID.randomUUID().toString()));
+        user.setPendingActivation(true);
+        user.setIsActive(false);
+        user.setAcceptedTerms(false);
+        user.setActivationToken(token);
+        user.setActivationTokenExpiresAt(Instant.now().plus(7, ChronoUnit.DAYS));
+
+        UserAccount saved = userAccountRepository.save(user);
+        String activationUrl = buildActivationUrl(token);
+        emailService.sendActivationInvite(saved.getEmail(), saved.getDisplayName(), saved.getUsername(), activationUrl);
+        activityLogService.logEvent(
+                saved.getId(),
+                saved.getDisplayName(),
+                ActivityActionType.PLAYER_INVITED.name(),
+                "Speler uitgenodigd — " + saved.getDisplayName(),
+                "@" + saved.getUsername() + " wacht op activatie",
+                0,
+                0,
+                null
+        );
+        return DtoMapper.toHostUser(saved);
+    }
+
+    @Transactional
+    public InvitePlayerResponse invitePlayer(InvitePlayerRequest request) {
+        String normalizedUsername = request.username().trim().toLowerCase(Locale.ROOT);
+        if (userAccountRepository.existsByUsernameIgnoreCase(normalizedUsername)) {
+            throw ApiException.conflict("Username already exists: " + normalizedUsername);
+        }
+
+        String token = generateActivationToken();
+        Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
+
+        UserAccount user = new UserAccount();
+        user.setPlayerNumber(nextPlayerNumber(Role.PLAYER));
+        user.setUsername(normalizedUsername);
+        user.setDisplayName(request.displayName().trim());
+        user.setEmail(request.email().trim());
+        user.setPasswordHash(passwordEncoder.encode(UUID.randomUUID().toString()));
+        user.setRole(Role.PLAYER);
+        user.setAvatarColor(trimToNull(request.avatarColor()));
+        user.setBadge(trimToNull(request.badge()));
+        user.setScore(0);
+        user.setMonopolyCash(request.monopolyCash() != null
+                ? request.monopolyCash()
+                : appProperties.getSeed().getDefaultMonopolyCash());
+        user.setSecretMission(trimToNull(request.secretMission()));
+        user.setAllowNameChange(Boolean.TRUE.equals(request.allowNameChange()));
+        user.setSecretMissionHidden(false);
+        user.setPendingActivation(true);
+        user.setIsActive(false);
+        user.setAcceptedTerms(false);
+        user.setActivationToken(token);
+        user.setActivationTokenExpiresAt(expiresAt);
+
+        UserAccount saved = userAccountRepository.save(user);
+        String activationUrl = buildActivationUrl(token);
+        EmailService.EmailDispatchResult mailResult = emailService.sendActivationInvite(
+                saved.getEmail(),
+                saved.getDisplayName(),
+                saved.getUsername(),
+                activationUrl
+        );
+
+        activityLogService.logEvent(
+                saved.getId(),
+                saved.getDisplayName(),
+                ActivityActionType.PLAYER_INVITED.name(),
+                "Speler uitgenodigd — " + saved.getDisplayName(),
+                "Uitnodiging aangemaakt voor @" + saved.getUsername(),
+                0,
+                0,
+                null
+        );
+
+        return new InvitePlayerResponse(
+                DtoMapper.toHostUser(saved),
+                token,
+                activationUrl,
+                expiresAt,
+                mailResult.sent(),
+                mailResult.statusMessage()
+        );
+    }
+
+    @Transactional
+    public InvitePlayerResponse resendActivation(UUID userId) {
+        UserAccount user = userAccountRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found: " + userId));
+        if (!Boolean.TRUE.equals(user.getPendingActivation()) && Boolean.TRUE.equals(user.getAcceptedTerms()) && user.isActive()) {
+            throw ApiException.conflict("Deze speler is al geactiveerd");
+        }
+
+        String token = generateActivationToken();
+        Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
+        user.setPendingActivation(true);
+        user.setIsActive(false);
+        user.setActivationToken(token);
+        user.setActivationTokenExpiresAt(expiresAt);
+
+        UserAccount saved = userAccountRepository.save(user);
+        String activationUrl = buildActivationUrl(token);
+        EmailService.EmailDispatchResult mailResult = emailService.sendActivationInvite(
+                saved.getEmail(),
+                saved.getDisplayName(),
+                saved.getUsername(),
+                activationUrl
+        );
+
+        return new InvitePlayerResponse(
+                DtoMapper.toHostUser(saved),
+                token,
+                activationUrl,
+                expiresAt,
+                mailResult.sent(),
+                mailResult.statusMessage()
+        );
+    }
+
+    @Transactional
+    public HostUserDto updatePlayerSettingsByHost(UUID userId, UpdatePlayerSettingsByHostRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required");
+        }
+        UserAccount user = userAccountRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found: " + userId));
+        if (request.allowNameChange() != null) {
+            user.setAllowNameChange(request.allowNameChange());
+        }
+        if (request.isActive() != null) {
+            user.setIsActive(request.isActive());
+        }
+        if (request.secretMissionHidden() != null) {
+            user.setSecretMissionHidden(request.secretMissionHidden());
+        }
+        if (request.email() != null) {
+            user.setEmail(trimToNull(request.email()));
+        }
+        if (request.avatarColor() != null) {
+            user.setAvatarColor(trimToNull(request.avatarColor()));
+        }
+        if (request.badge() != null) {
+            user.setBadge(trimToNull(request.badge()));
+        }
+        if (request.displayName() != null && !request.displayName().isBlank()) {
+            user.setDisplayName(request.displayName().trim());
+        }
         return DtoMapper.toHostUser(userAccountRepository.save(user));
+    }
+
+    @Transactional(readOnly = true)
+    public List<NameChangeRequestDto> listNameChangeRequests(String status) {
+        List<NameChangeRequest> requests = (status == null || status.isBlank())
+                ? nameChangeRequestRepository.findAllWithUserOrdered()
+                : nameChangeRequestRepository.findByStatusWithUser(status.trim());
+        return requests.stream().map(DtoMapper::toNameChangeRequest).toList();
+    }
+
+    @Transactional
+    public NameChangeRequestDto approveNameChangeRequest(UUID requestId, ReviewNameChangeRequest review) {
+        NameChangeRequest req = nameChangeRequestRepository.findByIdWithUser(requestId)
+                .orElseThrow(() -> ApiException.notFound("Naamwijzigingsverzoek niet gevonden: " + requestId));
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw ApiException.conflict("Dit verzoek is al afgehandeld met status " + req.getStatus());
+        }
+
+        UserAccount user = userAccountRepository.findByIdForUpdate(req.getUser().getId())
+                .orElseThrow(() -> ApiException.notFound("Speler niet meer gevonden"));
+
+        String oldName = user.getDisplayName();
+        user.setDisplayName(req.getRequestedDisplayName());
+        userAccountRepository.save(user);
+
+        req.setStatus("APPROVED");
+        req.setHostNote(review != null ? trimToNull(review.hostNote()) : null);
+        req.setReviewedAt(Instant.now());
+        NameChangeRequest saved = nameChangeRequestRepository.save(req);
+
+        activityLogService.logEvent(
+                user.getId(),
+                user.getDisplayName(),
+                ActivityActionType.NAME_CHANGE_APPROVED.name(),
+                "Naamwijziging goedgekeurd: " + oldName + " → " + user.getDisplayName(),
+                saved.getHostNote(),
+                0,
+                0,
+                null
+        );
+        return DtoMapper.toNameChangeRequest(saved);
+    }
+
+    @Transactional
+    public NameChangeRequestDto rejectNameChangeRequest(UUID requestId, ReviewNameChangeRequest review) {
+        NameChangeRequest req = nameChangeRequestRepository.findByIdWithUser(requestId)
+                .orElseThrow(() -> ApiException.notFound("Naamwijzigingsverzoek niet gevonden: " + requestId));
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw ApiException.conflict("Dit verzoek is al afgehandeld met status " + req.getStatus());
+        }
+
+        req.setStatus("REJECTED");
+        req.setHostNote(review != null ? trimToNull(review.hostNote()) : null);
+        req.setReviewedAt(Instant.now());
+        NameChangeRequest saved = nameChangeRequestRepository.save(req);
+
+        UserAccount user = req.getUser();
+        activityLogService.logEvent(
+                user != null ? user.getId() : null,
+                user != null ? user.getDisplayName() : null,
+                ActivityActionType.NAME_CHANGE_REJECTED.name(),
+                "Naamwijziging afgewezen: " + req.getRequestedDisplayName(),
+                saved.getHostNote(),
+                0,
+                0,
+                null
+        );
+        return DtoMapper.toNameChangeRequest(saved);
     }
 
     @Transactional
@@ -170,6 +439,7 @@ public class HostService {
         roundVoteRepository.deleteByVoterOrTargetUserId(userId);
         roundScoreRepository.deleteByUserId(userId);
         roundSubmissionRepository.deleteByUserId(userId);
+        nameChangeRequestRepository.deleteByUserId(userId);
         userAccountRepository.delete(user);
 
         activityLogService.logEvent(
@@ -339,12 +609,17 @@ public class HostService {
         round.setCategory(request.category());
         round.setDescription(trimToNull(request.description()));
         round.setExternalUrl(validateSafeUrl(request.resolvedUrl()));
+        round.setLobbyUrl(validateSafeUrl(request.lobbyUrl()));
+        round.setRoomCode(trimToNull(request.roomCode()));
         round.setBuiltInType(request.resolvedBuiltInType());
         round.setScenarioPrompt(trimToNull(request.scenarioPrompt()));
         round.setRules(trimToNull(request.rules()));
+        round.setPointsDistributionJson(trimToNull(request.pointsDistributionJson()));
         round.setConfigJson(trimToNull(request.configJson()));
         round.setStatus(request.status());
         round.setSortOrder(request.sortOrder() != null ? request.sortOrder() : 0);
+        round.setTemplateId(request.templateId());
+        round.setAssignedPlayerIdsJson(JsonProfileHelper.serializeUuidList(request.playerIds()));
 
         boolean autoScoring = request.autoScoringEnabled() != null
                 ? request.autoScoringEnabled()
@@ -366,9 +641,18 @@ public class HostService {
             if (round.getDurationSeconds() != null && round.getDurationSeconds() > 0) {
                 round.setEndsAt(now.plusSeconds(round.getDurationSeconds()));
             }
+        } else if (RoundStatus.FINISHED.name().equalsIgnoreCase(round.getStatus())) {
+            round.setFinishedAt(Instant.now());
+        }
+
+        if (Boolean.TRUE.equals(request.saveAsTemplate()) && round.getTemplateId() == null) {
+            var createdTemplate = templateAndSmartPickService.saveRoundAsTemplate(round);
+            round.setTemplateId(createdTemplate.id());
         }
 
         GameRound saved = gameRoundRepository.save(round);
+        syncAssignedPlayers(saved, request.playerIds());
+
         if (RoundStatus.ACTIVE.name().equalsIgnoreCase(saved.getStatus())) {
             activityLogService.logRoundEvent(saved, ActivityActionType.ROUND_STARTED.name(), "Ronde gestart: " + saved.getTitle());
         } else if (RoundStatus.FINISHED.name().equalsIgnoreCase(saved.getStatus())) {
@@ -400,6 +684,12 @@ public class HostService {
         if (request.resolvedUrl() != null) {
             round.setExternalUrl(validateSafeUrl(request.resolvedUrl()));
         }
+        if (request.lobbyUrl() != null) {
+            round.setLobbyUrl(validateSafeUrl(request.lobbyUrl()));
+        }
+        if (request.roomCode() != null) {
+            round.setRoomCode(trimToNull(request.roomCode()));
+        }
         if (request.resolvedBuiltInType() != null && !request.resolvedBuiltInType().isBlank()) {
             round.setBuiltInType(request.resolvedBuiltInType());
         }
@@ -408,6 +698,9 @@ public class HostService {
         }
         if (request.rules() != null) {
             round.setRules(trimToNull(request.rules()));
+        }
+        if (request.pointsDistributionJson() != null) {
+            round.setPointsDistributionJson(trimToNull(request.pointsDistributionJson()));
         }
         if (request.configJson() != null) {
             round.setConfigJson(trimToNull(request.configJson()));
@@ -420,6 +713,9 @@ public class HostService {
         }
         if (request.scoreMultiplier() != null) {
             round.setScoreMultiplier(validateMultiplier(request.scoreMultiplier()));
+        }
+        if (request.playerIds() != null) {
+            round.setAssignedPlayerIdsJson(JsonProfileHelper.serializeUuidList(request.playerIds()));
         }
         if (request.durationSeconds() != null) {
             if (request.durationSeconds() <= 0) {
@@ -435,6 +731,8 @@ public class HostService {
 
         boolean transitioningToActive = RoundStatus.ACTIVE.name().equalsIgnoreCase(round.getStatus())
                 && !RoundStatus.ACTIVE.name().equalsIgnoreCase(previousStatus);
+        boolean transitioningToFinished = RoundStatus.FINISHED.name().equalsIgnoreCase(round.getStatus())
+                && !RoundStatus.FINISHED.name().equalsIgnoreCase(previousStatus);
 
         boolean deactivateOthers = request.deactivateOtherActiveRounds() == null || request.deactivateOtherActiveRounds();
         if (transitioningToActive && deactivateOthers) {
@@ -444,12 +742,18 @@ public class HostService {
         if (transitioningToActive) {
             Instant now = Instant.now();
             round.setStartedAt(now);
+            round.setFinishedAt(null);
             if (round.getDurationSeconds() != null && round.getDurationSeconds() > 0) {
                 round.setEndsAt(now.plusSeconds(round.getDurationSeconds()));
             }
+        } else if (transitioningToFinished) {
+            markRoundFinishedTiming(round);
         }
 
         GameRound saved = gameRoundRepository.save(round);
+        if (request.playerIds() != null) {
+            syncAssignedPlayers(saved, request.playerIds());
+        }
 
         if (!saved.getStatus().equalsIgnoreCase(previousStatus)) {
             if (RoundStatus.ACTIVE.name().equalsIgnoreCase(saved.getStatus())) {
@@ -465,6 +769,152 @@ public class HostService {
         }
 
         return DtoMapper.toGameRound(saved, true);
+    }
+
+    @Transactional
+    public GameRoundDto startRoundFromTemplate(UUID templateId, StartRoundFromTemplateRequest request) {
+        GameTemplate template = templateAndSmartPickService.getTemplateEntity(templateId);
+        String effectiveTitle = (request != null && request.title() != null && !request.title().isBlank())
+                ? request.title().trim()
+                : template.getTitle();
+        String effectiveDesc = (request != null && request.description() != null)
+                ? request.description()
+                : template.getDescription();
+        String effectiveGameUrl = (request != null && request.gameUrl() != null)
+                ? request.gameUrl()
+                : template.getGameUrl();
+        String effectivePointsDist = (request != null && request.pointsDistributionJson() != null)
+                ? request.pointsDistributionJson()
+                : template.getPointsDistributionJson();
+        Integer effectiveDuration = (request != null && request.durationSeconds() != null)
+                ? request.durationSeconds()
+                : template.getDefaultDurationSeconds();
+        Integer effectiveMultiplier = (request != null && request.scoreMultiplier() != null)
+                ? request.scoreMultiplier()
+                : template.getScoreMultiplier();
+        Boolean effectiveAuto = (request != null && request.autoScoringEnabled() != null)
+                ? request.autoScoringEnabled()
+                : template.getAutoScoringEnabled();
+        String targetStatus = (request != null && request.status() != null && !request.status().isBlank())
+                ? request.status()
+                : RoundStatus.ACTIVE.name();
+
+        CreateRoundRequest createReq = new CreateRoundRequest(
+                effectiveTitle,
+                template.getCategory(),
+                effectiveDesc,
+                effectiveGameUrl,
+                null,
+                effectiveGameUrl,
+                request != null ? request.lobbyUrl() : null,
+                request != null ? request.roomCode() : null,
+                template.getBuiltInType(),
+                template.getBuiltInType(),
+                template.getScenarioPrompt(),
+                template.getRules(),
+                effectivePointsDist,
+                template.getConfigJson(),
+                targetStatus,
+                0,
+                effectiveAuto,
+                effectiveMultiplier,
+                effectiveDuration,
+                request != null ? request.deactivateOtherActiveRounds() : Boolean.TRUE,
+                request != null ? request.playerIds() : null,
+                template.getId(),
+                Boolean.FALSE
+        );
+        return createRound(createReq);
+    }
+
+    @Transactional
+    public GameRoundDto cloneRound(UUID roundId, CloneRoundRequest request) {
+        GameRound source = gameRoundRepository.findById(roundId)
+                .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
+
+        String title = (request != null && request.title() != null && !request.title().isBlank())
+                ? request.title().trim()
+                : source.getTitle();
+        String gameUrl = (request != null && request.gameUrl() != null) ? request.gameUrl() : source.getExternalUrl();
+        String pointsDist = (request != null && request.pointsDistributionJson() != null)
+                ? request.pointsDistributionJson()
+                : source.getPointsDistributionJson();
+        Integer duration = (request != null && request.durationSeconds() != null)
+                ? request.durationSeconds()
+                : source.getDurationSeconds();
+        Integer multiplier = (request != null && request.scoreMultiplier() != null)
+                ? request.scoreMultiplier()
+                : source.getEffectiveScoreMultiplier();
+        String status = (request != null && request.status() != null && !request.status().isBlank())
+                ? request.status()
+                : RoundStatus.ACTIVE.name();
+
+        CreateRoundRequest createReq = new CreateRoundRequest(
+                title,
+                source.getCategory(),
+                source.getDescription(),
+                gameUrl,
+                null,
+                gameUrl,
+                request != null ? request.lobbyUrl() : null,
+                request != null ? request.roomCode() : null,
+                source.getBuiltInType(),
+                source.getBuiltInType(),
+                source.getScenarioPrompt(),
+                source.getRules(),
+                pointsDist,
+                source.getConfigJson(),
+                status,
+                source.getSortOrder(),
+                source.isAutoScoringEnabled(),
+                multiplier,
+                duration,
+                request != null ? request.deactivateOtherActiveRounds() : Boolean.TRUE,
+                request != null ? request.playerIds() : null,
+                source.getTemplateId(),
+                Boolean.FALSE
+        );
+        return createRound(createReq);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PastGameSummaryDto> listPastGames() {
+        List<GameRound> finishedRounds = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.FINISHED.name())
+                .stream()
+                .sorted(Comparator.comparing(
+                        (GameRound r) -> r.getFinishedAt() != null ? r.getFinishedAt()
+                                : (r.getStartedAt() != null ? r.getStartedAt() : r.getCreatedAt()),
+                        Comparator.nullsLast(Comparator.reverseOrder())
+                ))
+                .toList();
+
+        if (finishedRounds.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> roundIds = finishedRounds.stream().map(GameRound::getId).toList();
+        List<RoundScore> allScores = roundScoreRepository.findAllByRoundIdsWithUser(roundIds);
+        Map<UUID, List<RoundScore>> scoresByRound = allScores.stream()
+                .filter(rs -> rs.getRound() != null && rs.getRound().getId() != null)
+                .collect(java.util.stream.Collectors.groupingBy(rs -> rs.getRound().getId()));
+
+        return finishedRounds.stream().map(round -> {
+            List<RoundScoreDto> leaderboard = roundStandingsService.toRankedRoundScores(
+                    scoresByRound.getOrDefault(round.getId(), List.of())
+            );
+            RoundScoreDto mvp = leaderboard.stream()
+                    .filter(s -> s.points() != null && s.points() > 0)
+                    .findFirst()
+                    .orElse(leaderboard.isEmpty() ? null : leaderboard.get(0));
+            return new PastGameSummaryDto(
+                    DtoMapper.toGameRound(round, true),
+                    round.getDurationSeconds(),
+                    mvp,
+                    leaderboard,
+                    leaderboard.size()
+            );
+        }).toList();
     }
 
     @Transactional
@@ -709,12 +1159,19 @@ public class HostService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public GameRound getRoundEntity(UUID roundId) {
+        return gameRoundRepository.findById(roundId)
+                .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
+    }
+
     private void finishOtherActiveRounds(UUID excludeRoundId) {
         List<GameRound> activeRounds = gameRoundRepository
                 .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE.name());
         for (GameRound other : activeRounds) {
             if (excludeRoundId == null || !other.getId().equals(excludeRoundId)) {
                 other.setStatus(RoundStatus.FINISHED);
+                markRoundFinishedTiming(other);
                 gameRoundRepository.save(other);
                 if (other.isAutoScoringEnabled()) {
                     minigameService.applySuggestedScores(other, false, "Automatische eindscore");
@@ -722,6 +1179,60 @@ public class HostService {
                 activityLogService.logRoundEvent(other, ActivityActionType.ROUND_FINISHED.name(), "Ronde afgerond: " + other.getTitle());
             }
         }
+    }
+
+    private static void markRoundFinishedTiming(GameRound round) {
+        Instant now = Instant.now();
+        if (round.getFinishedAt() == null) {
+            round.setFinishedAt(now);
+        }
+        if (round.getStartedAt() != null) {
+            long elapsed = Math.max(0L, Duration.between(round.getStartedAt(), round.getFinishedAt()).getSeconds());
+            round.setDurationSeconds((int) Math.min(Integer.MAX_VALUE, elapsed));
+        }
+    }
+
+    private void syncAssignedPlayers(GameRound round, List<UUID> playerIds) {
+        if (playerIds == null || playerIds.isEmpty()) {
+            return;
+        }
+        for (UUID uid : playerIds) {
+            if (uid == null) {
+                continue;
+            }
+            if (roundScoreRepository.findByRoundIdAndUserIdWithUser(round.getId(), uid).isPresent()) {
+                continue;
+            }
+            UserAccount player = userAccountRepository.findById(uid)
+                    .orElseThrow(() -> ApiException.notFound("Speler niet gevonden: " + uid));
+            if (player.getRole() != Role.PLAYER) {
+                continue;
+            }
+            RoundScore rs = new RoundScore();
+            rs.setRound(round);
+            rs.setUser(player);
+            rs.setPoints(0);
+            rs.setStatus("ASSIGNED");
+            roundScoreRepository.save(rs);
+        }
+    }
+
+    private Integer nextPlayerNumber(Role role) {
+        if (role != Role.PLAYER) {
+            return null;
+        }
+        Integer max = userAccountRepository.findMaxPlayerNumberByRole(Role.PLAYER);
+        return (max != null ? max : 0) + 1;
+    }
+
+    private static String generateActivationToken() {
+        byte[] bytes = new byte[24];
+        TOKEN_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String buildActivationUrl(String token) {
+        return appProperties.getFrontendUrl() + "/activate?token=" + token;
     }
 
     private static Role parseOptionalRole(String roleFilter) {
@@ -740,15 +1251,7 @@ public class HostService {
     }
 
     private static String validateSafeUrl(String rawUrl) {
-        String trimmed = trimToNull(rawUrl);
-        if (trimmed == null) {
-            return null;
-        }
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("https://") || lower.startsWith("http://") || trimmed.startsWith("/")) {
-            return trimmed;
-        }
-        throw ApiException.badRequest("Ongeldige URL: alleen http(s):// of relatieve paden zijn toegestaan");
+        return JsonProfileHelper.validateSafeUrl(rawUrl);
     }
 
     private static int validateMultiplier(Integer value) {

@@ -62,6 +62,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || path.equals("/api/public")
                 || path.startsWith("/api/public/")
                 || path.equals("/api/auth/login")
+                || path.equals("/api/auth/activate")
+                || path.startsWith("/api/auth/activate/")
                 || path.equals("/error");
     }
 

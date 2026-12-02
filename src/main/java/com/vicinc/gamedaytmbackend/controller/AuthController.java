@@ -1,5 +1,7 @@
 package com.vicinc.gamedaytmbackend.controller;
 
+import com.vicinc.gamedaytmbackend.dto.ActivateAccountRequest;
+import com.vicinc.gamedaytmbackend.dto.ActivationTokenInfoResponse;
 import com.vicinc.gamedaytmbackend.dto.AuthMeResponse;
 import com.vicinc.gamedaytmbackend.dto.AuthResponse;
 import com.vicinc.gamedaytmbackend.dto.LoginRequest;
@@ -10,10 +12,12 @@ import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -29,6 +33,21 @@ public class AuthController {
     @PostMapping("/login")
     public AuthResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @GetMapping("/activate/{token}")
+    public ActivationTokenInfoResponse inspectActivationByPath(@PathVariable String token) {
+        return authService.inspectActivationToken(token);
+    }
+
+    @GetMapping("/activate")
+    public ActivationTokenInfoResponse inspectActivationByQuery(@RequestParam("token") String token) {
+        return authService.inspectActivationToken(token);
+    }
+
+    @PostMapping("/activate")
+    public AuthResponse activateAccount(@Valid @RequestBody ActivateAccountRequest request) {
+        return authService.activateAccount(request);
     }
 
     @GetMapping("/me")

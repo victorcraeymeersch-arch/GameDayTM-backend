@@ -3,12 +3,16 @@ package com.vicinc.gamedaytmbackend.config;
 import com.vicinc.gamedaytmbackend.domain.ActivityActionType;
 import com.vicinc.gamedaytmbackend.domain.BuiltInRoundType;
 import com.vicinc.gamedaytmbackend.domain.GameRound;
+import com.vicinc.gamedaytmbackend.domain.GameTemplate;
 import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundCategory;
 import com.vicinc.gamedaytmbackend.domain.RoundStatus;
 import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
+import com.vicinc.gamedaytmbackend.domain.StreamSettings;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
+import com.vicinc.gamedaytmbackend.repository.GameTemplateRepository;
+import com.vicinc.gamedaytmbackend.repository.StreamSettingsRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import com.vicinc.gamedaytmbackend.service.ActivityLogService;
 import java.util.List;
@@ -30,6 +34,8 @@ public class DatabaseSeeder implements ApplicationRunner {
 
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
+    private final GameTemplateRepository gameTemplateRepository;
+    private final StreamSettingsRepository streamSettingsRepository;
     private final ActivityLogService activityLogService;
     private final PasswordEncoder passwordEncoder;
     private final AppProperties appProperties;
@@ -37,12 +43,16 @@ public class DatabaseSeeder implements ApplicationRunner {
     public DatabaseSeeder(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
+            GameTemplateRepository gameTemplateRepository,
+            StreamSettingsRepository streamSettingsRepository,
             ActivityLogService activityLogService,
             PasswordEncoder passwordEncoder,
             AppProperties appProperties
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
+        this.gameTemplateRepository = gameTemplateRepository;
+        this.streamSettingsRepository = streamSettingsRepository;
         this.activityLogService = activityLogService;
         this.passwordEncoder = passwordEncoder;
         this.appProperties = appProperties;
@@ -59,6 +69,8 @@ public class DatabaseSeeder implements ApplicationRunner {
 
         seedHostAccount(seed);
         seedDefaultPlayers(seed);
+        seedStreamSettings();
+        seedStarterTemplates();
         seedStarterRounds();
     }
 
@@ -142,6 +154,8 @@ public class DatabaseSeeder implements ApplicationRunner {
                 )
         );
 
+        Integer currentMaxNum = userAccountRepository.findMaxPlayerNumberByRole(Role.PLAYER);
+        int nextPlayerNumber = (currentMaxNum != null ? currentMaxNum : 0) + 1;
         int seededCount = 0;
         for (SeedPlayer sp : players) {
             if (userAccountRepository.findByUsernameIgnoreCase(sp.username()).isPresent()) {
@@ -152,6 +166,7 @@ public class DatabaseSeeder implements ApplicationRunner {
                     : sp.defaultPassword();
 
             UserAccount account = new UserAccount();
+            account.setPlayerNumber(nextPlayerNumber++);
             account.setUsername(sp.username());
             account.setDisplayName(sp.displayName());
             account.setPasswordHash(passwordEncoder.encode(rawPass));
@@ -162,6 +177,10 @@ public class DatabaseSeeder implements ApplicationRunner {
             account.setMonopolyCash(sp.startingMonopolyCash());
             account.setSecretMission(sp.secretMission());
             account.setSecretMissionStatus(SecretMissionStatus.ACTIVE);
+            account.setAllowNameChange(false);
+            account.setSecretMissionHidden(false);
+            account.setPendingActivation(false);
+            account.setAcceptedTerms(true);
             account.setIsActive(true);
             userAccountRepository.save(account);
             seededCount++;
@@ -170,6 +189,127 @@ public class DatabaseSeeder implements ApplicationRunner {
         if (seededCount > 0) {
             log.info("Seeded {} PLAYER account(s)", seededCount);
         }
+    }
+
+    private void seedStreamSettings() {
+        if (streamSettingsRepository.findByConfigKey(StreamSettings.DEFAULT_KEY).isPresent()) {
+            return;
+        }
+        StreamSettings settings = new StreamSettings();
+        settings.setConfigKey(StreamSettings.DEFAULT_KEY);
+        settings.setMode("OFFLINE_REPLAY");
+        settings.setStreamTitle("GameDay™ Weekend Stream");
+        settings.setStreamDescription("Bekijk de livestream op YouTube of Twitch, of kies een eerdere GameDay™ stream als heruitzending.");
+        settings.setYoutubeUrl(StreamSettings.DEFAULT_YOUTUBE_URL);
+        settings.setTwitchUrl(StreamSettings.DEFAULT_TWITCH_URL);
+        settings.setViewerBoost(0);
+        streamSettingsRepository.save(settings);
+        log.info("Seeded default StreamSettings");
+    }
+
+    private void seedStarterTemplates() {
+        if (gameTemplateRepository.count() > 0) {
+            return;
+        }
+        List<SeedTemplate> templates = List.of(
+                new SeedTemplate(
+                        "Minecraft Lockout",
+                        RoundCategory.MINECRAFT.name(),
+                        BuiltInRoundType.NONE.name(),
+                        "Voltooi als eerste 5 van de 25 opdrachten op de Lockout-bingokaart. Snelheid en slimme routes winnen!",
+                        "Geen cheats/creative. De Host bevestigt de behaalde opdrachten en eindstand.",
+                        null,
+                        "Wie maakt als eerste een 5-opdracht lijn?",
+                        "{\"1st\":30,\"2nd\":20,\"3rd\":10}",
+                        "{\"targetTasks\":5,\"boardSize\":25}",
+                        1800,
+                        "minecraft,bingo,race"
+                ),
+                new SeedTemplate(
+                        "Death by AI",
+                        RoundCategory.DISCORD_GAME.name(),
+                        BuiltInRoundType.DEATH_BY_AI.name(),
+                        "Bedenk het creatiefste of meest absurde overlevingsplan voor het ramp-scenario.",
+                        "Iedereen dient één plan in voordat de Host of groep gaat stemmen.",
+                        null,
+                        "Een horde losgeslagen AI-koelkasten blokkeert de uitgang en eist het WiFi-wachtwoord.",
+                        "{\"1st\":25,\"2nd\":15,\"3rd\":10}",
+                        "{\"maxLength\":5000,\"allowEditBeforeScoring\":true}",
+                        300,
+                        "party,ai,creativity"
+                ),
+                new SeedTemplate(
+                        "Wikipedia Race",
+                        RoundCategory.CUSTOM_GAME.name(),
+                        BuiltInRoundType.WIKIPEDIA_RACE.name(),
+                        "Klik vanaf het startartikel naar het doelartikel via alleen interne Wikipedia-links.",
+                        "Geen Ctrl+F en geen zoekbalk toegestaan!",
+                        "https://nl.wikipedia.org/wiki/Kaassouffl%C3%A9",
+                        "Start: Kaassoufflé -> Doel: Apolloprogramma.",
+                        "{\"1st\":25,\"2nd\":15,\"3rd\":10}",
+                        "{\"startArticle\":\"Kaassoufflé\",\"targetArticle\":\"Apolloprogramma\"}",
+                        240,
+                        "race,speed,knowledge"
+                ),
+                new SeedTemplate(
+                        "Reaction Speed Test",
+                        RoundCategory.WEB_MINIGAME.name(),
+                        BuiltInRoundType.REACTION_TEST.name(),
+                        "Klik zo snel mogelijk zodra het scherm groen wordt. Laagste reactietijd wint!",
+                        "Automatische score op basis van reactietijd (ms).",
+                        null,
+                        "Wacht op het groene signaal en klik direct!",
+                        "{\"1st\":25,\"2nd\":18,\"3rd\":12}",
+                        "{\"attempts\":1}",
+                        90,
+                        "minigame,reaction,fast"
+                ),
+                new SeedTemplate(
+                        "Trivia Duel",
+                        RoundCategory.WEB_MINIGAME.name(),
+                        BuiltInRoundType.TRIVIA.name(),
+                        "Beantwoord de meerkeuzevraag zo snel en goed mogelijk!",
+                        "Goed antwoord levert direct punten op.",
+                        null,
+                        "Kies het juiste antwoord binnen de tijd.",
+                        "{\"correct\":15}",
+                        "{\"question\":\"Wat is de hoofdstad van Nederland?\",\"options\":[\"Amsterdam\",\"Rotterdam\",\"Utrecht\",\"Den Haag\"],\"correctAnswer\":\"Amsterdam\",\"pointsPerCorrect\":15}",
+                        60,
+                        "minigame,quiz,trivia"
+                ),
+                new SeedTemplate(
+                        "Hot Take Stemmen",
+                        RoundCategory.WEB_MINIGAME.name(),
+                        BuiltInRoundType.HOT_TAKE_VOTE.name(),
+                        "Deel je heetste mening en stem op de beste (of ergste) inzending van een andere speler.",
+                        "Niet op jezelf stemmen!",
+                        null,
+                        "Wat is de meest controversiële gaming-mening waar je achter staat?",
+                        "{\"1st\":20,\"perVote\":5}",
+                        "{\"pointsPerVote\":5}",
+                        180,
+                        "minigame,vote,social"
+                )
+        );
+
+        for (SeedTemplate st : templates) {
+            GameTemplate template = new GameTemplate();
+            template.setTitle(st.title());
+            template.setCategory(st.category());
+            template.setBuiltInType(st.builtInType());
+            template.setDescription(st.description());
+            template.setRules(st.rules());
+            template.setGameUrl(st.gameUrl());
+            template.setScenarioPrompt(st.scenarioPrompt());
+            template.setPointsDistributionJson(st.pointsDistributionJson());
+            template.setConfigJson(st.configJson());
+            template.setDefaultDurationSeconds(st.defaultDurationSeconds());
+            template.setScoreMultiplier(1);
+            template.setAutoScoringEnabled(!BuiltInRoundType.NONE.name().equals(st.builtInType()));
+            template.setTags(st.tags());
+            gameTemplateRepository.save(template);
+        }
+        log.info("Seeded {} starter GameTemplate(s)", templates.size());
     }
 
     private void seedStarterRounds() {
@@ -238,6 +378,9 @@ public class DatabaseSeeder implements ApplicationRunner {
             round.setConfigJson(sr.configJson());
             round.setStatus(sr.status());
             round.setSortOrder(sr.sortOrder());
+            if (RoundStatus.ACTIVE.name().equalsIgnoreCase(sr.status())) {
+                round.setStartedAt(java.time.Instant.now());
+            }
             gameRoundRepository.save(round);
             seededCount++;
         }
@@ -258,6 +401,21 @@ public class DatabaseSeeder implements ApplicationRunner {
         if (seededCount > 0) {
             log.info("Seeded {} starter GameRound(s)", seededCount);
         }
+    }
+
+    private record SeedTemplate(
+            String title,
+            String category,
+            String builtInType,
+            String description,
+            String rules,
+            String gameUrl,
+            String scenarioPrompt,
+            String pointsDistributionJson,
+            String configJson,
+            Integer defaultDurationSeconds,
+            String tags
+    ) {
     }
 
     private record SeedPlayer(

@@ -20,6 +20,9 @@ public record PlayerDashboardResponse(
         List<UUID> completedUserIds,
         List<LeaderboardEntryDto> leaderboard,
         List<ActivityLogDto> recentActivity,
-        Instant expiresAt
+        Instant expiresAt,
+        List<ScoreProgressionPointDto> scoreProgression,
+        List<PlayerRoundStatDto> roundHistory,
+        NameChangeRequestDto pendingNameChangeRequest
 ) {
 }

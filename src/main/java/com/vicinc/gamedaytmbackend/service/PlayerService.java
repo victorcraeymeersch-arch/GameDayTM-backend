@@ -10,15 +10,18 @@ import com.vicinc.gamedaytmbackend.dto.CastVoteRequest;
 import com.vicinc.gamedaytmbackend.dto.CreateSubmissionRequest;
 import com.vicinc.gamedaytmbackend.dto.GameRoundDto;
 import com.vicinc.gamedaytmbackend.dto.LeaderboardEntryDto;
+import com.vicinc.gamedaytmbackend.dto.NameChangeRequestDto;
 import com.vicinc.gamedaytmbackend.dto.PlayerActionRequest;
 import com.vicinc.gamedaytmbackend.dto.PlayerActionResponse;
 import com.vicinc.gamedaytmbackend.dto.PlayerDashboardResponse;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.dto.RoundVoteDto;
+import com.vicinc.gamedaytmbackend.dto.UserProfileDto;
 import com.vicinc.gamedaytmbackend.dto.VoteOptionSummaryDto;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
+import com.vicinc.gamedaytmbackend.repository.NameChangeRequestRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundSubmissionRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
@@ -38,24 +41,30 @@ public class PlayerService {
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
     private final RoundSubmissionRepository roundSubmissionRepository;
+    private final NameChangeRequestRepository nameChangeRequestRepository;
     private final RoundStandingsService roundStandingsService;
     private final ActivityLogService activityLogService;
     private final MinigameService minigameService;
+    private final PlayerStatsService playerStatsService;
 
     public PlayerService(
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
             RoundSubmissionRepository roundSubmissionRepository,
+            NameChangeRequestRepository nameChangeRequestRepository,
             RoundStandingsService roundStandingsService,
             ActivityLogService activityLogService,
-            MinigameService minigameService
+            MinigameService minigameService,
+            PlayerStatsService playerStatsService
     ) {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
         this.roundSubmissionRepository = roundSubmissionRepository;
+        this.nameChangeRequestRepository = nameChangeRequestRepository;
         this.roundStandingsService = roundStandingsService;
         this.activityLogService = activityLogService;
         this.minigameService = minigameService;
+        this.playerStatsService = playerStatsService;
     }
 
     @Transactional(readOnly = true)
@@ -135,6 +144,12 @@ public class PlayerService {
         }
 
         List<ActivityLogDto> recentActivity = activityLogService.getStreamHighlights();
+        PlayerStatsService.PlayerStatsSummary myStats = playerStatsService.buildStatsForUser(user);
+        NameChangeRequestDto pendingNameChange = nameChangeRequestRepository.findPendingByUserId(user.getId())
+                .stream()
+                .findFirst()
+                .map(DtoMapper::toNameChangeRequest)
+                .orElse(null);
 
         return new PlayerDashboardResponse(
                 DtoMapper.toUserProfile(user),
@@ -152,8 +167,18 @@ public class PlayerService {
                 completedUserIds,
                 leaderboard,
                 recentActivity,
-                principal.expiresAt()
+                principal.expiresAt(),
+                myStats.scoreProgression(),
+                myStats.roundHistory(),
+                pendingNameChange
         );
+    }
+
+    @Transactional
+    public UserProfileDto updateSecretMissionVisibility(AuthenticatedUser principal, boolean hidden) {
+        UserAccount user = loadActiveUser(principal);
+        user.setSecretMissionHidden(hidden);
+        return DtoMapper.toUserProfile(userAccountRepository.save(user));
     }
 
     @Transactional
