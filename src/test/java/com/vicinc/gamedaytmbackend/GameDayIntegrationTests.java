@@ -1540,6 +1540,241 @@ class GameDayIntegrationTests {
         }
     }
 
+    @Test
+    void pointsStaySynchronizedAcrossHostOverviewStreamStatsAndPlayerDashboard() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID originalActiveRoundId = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(com.vicinc.gamedaytmbackend.domain.RoundStatus.ACTIVE.name())
+                .stream()
+                .findFirst()
+                .map(com.vicinc.gamedaytmbackend.domain.GameRound::getId)
+                .orElse(null);
+
+        UUID syncPlayerId = null;
+        UUID syncRoundId = null;
+
+        try {
+            // Create a dedicated active player starting with 5 points
+            MvcResult createRes = mockMvc.perform(post("/api/host/players")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "sync_speler",
+                                      "displayName": "Sync Speler",
+                                      "password": "syncPassword123",
+                                      "startingPoints": 5
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.score").value(5))
+                    .andExpect(jsonPath("$.totalScore").value(5))
+                    .andExpect(jsonPath("$.points").value(5))
+                    .andReturn();
+            syncPlayerId = UUID.fromString(objectMapper.readTree(createRes.getResponse().getContentAsString()).get("id").asString());
+            String syncToken = loginAndGetToken("sync_speler", "syncPassword123");
+
+            // 1. Loose points via alias payload (playerId + points, omitted reason): 5 + 10 = 15
+            mockMvc.perform(post("/api/host/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"playerId": "%s", "points": 10}
+                                    """.formatted(syncPlayerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(15))
+                    .andExpect(jsonPath("$.user.totalScore").value(15));
+
+            // 2. Powerup points: 15 + 7 = 22
+            mockMvc.perform(post("/api/host/powerups")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"userId": "%s", "powerupName": "Turbo Boost", "points": 7}
+                                    """.formatted(syncPlayerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(22));
+
+            // 3. Create ACTIVE round & award round points: +18 -> 40 total, 18 in round
+            MvcResult roundRes = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Sync Finale Ronde",
+                                      "category": "CUSTOM",
+                                      "status": "ACTIVE"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            syncRoundId = UUID.fromString(objectMapper.readTree(roundRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/host/rounds/" + syncRoundId + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"userId": "%s", "points": 18, "reason": "Ronde winnaar"}
+                                    """.formatted(syncPlayerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].userId").value(syncPlayerId.toString()))
+                    .andExpect(jsonPath("$[0].points").value(18))
+                    .andExpect(jsonPath("$[0].playerTotalScore").value(40));
+
+            // Verify EVERY view returns the exact same live score = 40 & activeRoundPoints = 18
+            mockMvc.perform(get("/api/host/players?role=PLAYER")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.id=='" + syncPlayerId + "')].score", hasItem(40)))
+                    .andExpect(jsonPath("$[?(@.id=='" + syncPlayerId + "')].totalScore", hasItem(40)));
+
+            mockMvc.perform(get("/api/public/overview"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].score", hasItem(40)))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].totalScore", hasItem(40)))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].points", hasItem(40)))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].activeRoundPoints", hasItem(18)))
+                    .andExpect(jsonPath("$.activeRoundStandings[?(@.userId=='" + syncPlayerId + "')].points", hasItem(18)))
+                    .andExpect(jsonPath("$.activeRoundStandings[?(@.userId=='" + syncPlayerId + "')].playerTotalScore", hasItem(40)));
+
+            mockMvc.perform(get("/api/public/leaderboard"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.userId=='" + syncPlayerId + "')].score", hasItem(40)))
+                    .andExpect(jsonPath("$[?(@.userId=='" + syncPlayerId + "')].totalScore", hasItem(40)));
+
+            mockMvc.perform(get("/api/public/stream"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.topLeaderboard[?(@.userId=='" + syncPlayerId + "')].score", hasItem(40)))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].score", hasItem(40)))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].totalScore", hasItem(40)))
+                    .andExpect(jsonPath("$.recentActivity").isArray());
+
+            mockMvc.perform(get("/api/public/players/" + syncPlayerId + "/stats"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(40))
+                    .andExpect(jsonPath("$.totalScore").value(40))
+                    .andExpect(jsonPath("$.points").value(40))
+                    .andExpect(jsonPath("$.scoreProgression[-1].cumulativeScore").value(40));
+
+            mockMvc.perform(get("/api/player/me")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + syncToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(40))
+                    .andExpect(jsonPath("$.totalScore").value(40))
+                    .andExpect(jsonPath("$.user.score").value(40))
+                    .andExpect(jsonPath("$.user.totalScore").value(40))
+                    .andExpect(jsonPath("$.myRoundScore.points").value(18))
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].score", hasItem(40)));
+
+            // 4. Undo last round point mutation -> both UserAccount.score (40->22) and RoundScore.points (18->0) revert together!
+            mockMvc.perform(post("/api/host/undo-last")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(22));
+
+            mockMvc.perform(get("/api/public/overview"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.leaderboard[?(@.userId=='" + syncPlayerId + "')].score", hasItem(22)))
+                    .andExpect(jsonPath("$.activeRoundStandings[?(@.userId=='" + syncPlayerId + "')].points", hasItem(0)));
+
+            mockMvc.perform(get("/api/player/me")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + syncToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(22))
+                    .andExpect(jsonPath("$.myRoundScore.points").value(0));
+        } finally {
+            if (syncRoundId != null) {
+                mockMvc.perform(delete("/api/host/rounds/" + syncRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (syncPlayerId != null && userAccountRepository.existsById(syncPlayerId)) {
+                mockMvc.perform(delete("/api/host/players/" + syncPlayerId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (originalActiveRoundId != null) {
+                mockMvc.perform(patch("/api/host/rounds/" + originalActiveRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"));
+            }
+        }
+    }
+
+    @Test
+    void structuredErrorResponsesReturnDetailsWithoutLeakingSecrets() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        String samToken = loginAndGetToken("sam", "sam123");
+
+        // 400 Bad Request (missing required userId on /api/host/points)
+        mockMvc.perform(post("/api/host/points")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delta\": 5}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").isNotEmpty())
+                .andExpect(jsonPath("$.path").value("/api/host/points"))
+                .andExpect(jsonPath("$.details.reason").isNotEmpty());
+
+        // 400 Validation failed (with fieldErrors and details)
+        mockMvc.perform(post("/api/host/rounds")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.path").value("/api/host/rounds"))
+                .andExpect(jsonPath("$.details.reason").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors").isMap());
+
+        // 401 Unauthorized
+        mockMvc.perform(get("/api/host/players"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.error").value("Unauthorized"))
+                .andExpect(jsonPath("$.path").value("/api/host/players"))
+                .andExpect(jsonPath("$.details.reason").value("AUTHENTICATION_REQUIRED"));
+
+        // 403 Forbidden
+        mockMvc.perform(get("/api/host/players")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + samToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.path").value("/api/host/players"))
+                .andExpect(jsonPath("$.details.reason").value("ACCESS_DENIED"));
+
+        // 404 Not Found
+        UUID unknownId = UUID.randomUUID();
+        mockMvc.perform(get("/api/public/players/" + unknownId + "/stats"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.path").value("/api/public/players/" + unknownId + "/stats"))
+                .andExpect(jsonPath("$.details.reason").value("NOT_FOUND"));
+
+        // 409 Conflict (duplicate username)
+        MvcResult conflictRes = mockMvc.perform(post("/api/host/players")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "alex",
+                                  "displayName": "Alex Dupe",
+                                  "password": "secretPasswordValue"
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.path").value("/api/host/players"))
+                .andExpect(jsonPath("$.details.reason").value("CONFLICT"))
+                .andReturn();
+        assertThat(conflictRes.getResponse().getContentAsString()).doesNotContain("secretPasswordValue");
+        assertThat(conflictRes.getResponse().getContentAsString()).doesNotContain("at com.vicinc.");
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

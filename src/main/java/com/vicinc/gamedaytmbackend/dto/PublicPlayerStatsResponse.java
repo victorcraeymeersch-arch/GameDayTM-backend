@@ -16,6 +16,8 @@ public record PublicPlayerStatsResponse(
         Integer rank,
         int totalPlayers,
         Integer score,
+        Integer totalScore,
+        Integer points,
         Integer age,
         String bio,
         Map<String, String> socialLinks,

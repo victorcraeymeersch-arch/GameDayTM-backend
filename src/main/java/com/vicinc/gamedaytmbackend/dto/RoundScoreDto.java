@@ -13,6 +13,7 @@ public record RoundScoreDto(
         String avatarColor,
         String badge,
         Integer points,
+        Integer playerTotalScore,
         Integer suggestedPoints,
         Double rawMetric,
         String metricLabel,

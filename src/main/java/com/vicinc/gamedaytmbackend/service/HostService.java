@@ -500,7 +500,7 @@ public class HostService {
             user.setScore(safeInt(user.getScore()) + bonusPoints);
         }
 
-        UserAccount savedUser = userAccountRepository.save(user);
+        UserAccount savedUser = userAccountRepository.saveAndFlush(user);
         ActivityLog savedLog = activityLogService.logSecretMissionUpdated(
                 savedUser,
                 savedUser.getSecretMissionStatus(),
@@ -532,7 +532,7 @@ public class HostService {
                 ? request.reason().trim()
                 : "Geheime opdracht gehaald (" + (bonusPoints >= 0 ? "+" + bonusPoints : bonusPoints) + " pts)";
 
-        UserAccount savedUser = userAccountRepository.save(user);
+        UserAccount savedUser = userAccountRepository.saveAndFlush(user);
         ActivityLog savedLog = activityLogService.logSecretMissionUpdated(
                 savedUser,
                 SecretMissionStatus.COMPLETED.name(),
@@ -550,17 +550,28 @@ public class HostService {
 
     @Transactional
     public HostMutationResponse adjustPoints(AdjustPointsRequest request) {
-        UserAccount user = userAccountRepository.findByIdForUpdate(request.userId())
-                .orElseThrow(() -> ApiException.notFound("User not found: " + request.userId()));
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required");
+        }
+        UUID targetUserId = request.resolvedUserId();
+        if (targetUserId == null) {
+            throw ApiException.badRequest("userId (of playerId) is verplicht");
+        }
+        Integer resolvedDelta = request.resolvedDelta();
+        if (resolvedDelta == null) {
+            throw ApiException.badRequest("delta (of points/pointsDelta) is verplicht");
+        }
+        UserAccount user = userAccountRepository.findByIdForUpdate(targetUserId)
+                .orElseThrow(() -> ApiException.notFound("User not found: " + targetUserId));
 
-        int delta = request.delta();
+        int delta = resolvedDelta;
         user.setScore(safeInt(user.getScore()) + delta);
-        UserAccount savedUser = userAccountRepository.save(user);
+        UserAccount savedUser = userAccountRepository.saveAndFlush(user);
 
         ActivityLog savedLog = activityLogService.logPointsChange(
                 savedUser,
                 delta,
-                request.reason(),
+                request.resolvedReason(),
                 request.metadataJson()
         );
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
@@ -577,7 +588,7 @@ public class HostService {
         int actualDelta = updated - current;
 
         user.setMonopolyCash(updated);
-        UserAccount savedUser = userAccountRepository.save(user);
+        UserAccount savedUser = userAccountRepository.saveAndFlush(user);
 
         ActivityLog savedLog = activityLogService.logMonopolyChange(
                 savedUser,
@@ -590,15 +601,23 @@ public class HostService {
 
     @Transactional
     public HostMutationResponse triggerPowerup(TriggerPowerupRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required");
+        }
+        String powerupName = request.resolvedPowerupName();
+        if (powerupName == null) {
+            throw ApiException.badRequest("powerupName is required");
+        }
         boolean isSabotage = Boolean.TRUE.equals(request.isSabotage());
-        int pointsDelta = safeInt(request.pointsDelta());
+        int pointsDelta = safeInt(request.resolvedPointsDelta());
         int requestedMonopolyDelta = safeInt(request.monopolyDelta());
         int actualMonopolyDelta = 0;
 
+        UUID targetUserId = request.resolvedTargetUserId();
         UserAccount savedUser = null;
-        if (request.targetUserId() != null) {
-            UserAccount target = userAccountRepository.findByIdForUpdate(request.targetUserId())
-                    .orElseThrow(() -> ApiException.notFound("Target user not found: " + request.targetUserId()));
+        if (targetUserId != null) {
+            UserAccount target = userAccountRepository.findByIdForUpdate(targetUserId)
+                    .orElseThrow(() -> ApiException.notFound("Target user not found: " + targetUserId));
 
             if (pointsDelta != 0) {
                 target.setScore(safeInt(target.getScore()) + pointsDelta);
@@ -611,14 +630,14 @@ public class HostService {
                 actualMonopolyDelta = updated - current;
                 target.setMonopolyCash(updated);
             }
-            savedUser = userAccountRepository.save(target);
+            savedUser = userAccountRepository.saveAndFlush(target);
         }
 
         ActivityLog savedLog = activityLogService.logPowerupOrSabotage(
                 savedUser,
                 isSabotage,
                 request.actionType(),
-                request.powerupName(),
+                powerupName,
                 request.description(),
                 pointsDelta,
                 actualMonopolyDelta,
@@ -1063,7 +1082,7 @@ public class HostService {
         if (request.metricLabel() != null) {
             updated.setMetricLabel(trimToNull(request.metricLabel()));
         }
-        roundScoreRepository.save(updated);
+        roundScoreRepository.saveAndFlush(updated);
 
         return roundStandingsService.getRoundLeaderboard(roundId);
     }
@@ -1145,7 +1164,7 @@ public class HostService {
         if (request.metricLabel() != null) {
             updated.setMetricLabel(trimToNull(request.metricLabel()));
         }
-        roundScoreRepository.save(updated);
+        roundScoreRepository.saveAndFlush(updated);
 
         return roundStandingsService.getRoundLeaderboard(roundId);
     }
@@ -1190,10 +1209,39 @@ public class HostService {
 
         target.setScore(safeInt(target.getScore()) + pointsToReverse);
         target.setMonopolyCash(Math.max(0, safeInt(target.getMonopolyCash()) + monopolyToReverse));
-        UserAccount savedUser = userAccountRepository.save(target);
+        UserAccount savedUser = userAccountRepository.saveAndFlush(target);
+
+        if (pointsToReverse != 0) {
+            UUID roundId = extractUuidFromMetadata(original.getMetadataJson(), "roundId");
+            if (roundId != null) {
+                roundScoreRepository.findByRoundIdAndUserIdWithUser(roundId, savedUser.getId())
+                        .ifPresent(rs -> {
+                            int reversedRoundPoints = safeInt(rs.getPoints()) + pointsToReverse;
+                            rs.setPoints(reversedRoundPoints);
+                            if (reversedRoundPoints == 0 && rs.getSuggestedPoints() == null) {
+                                rs.setStatus("PENDING");
+                            }
+                            roundScoreRepository.saveAndFlush(rs);
+                        });
+            }
+            UUID submissionId = extractUuidFromMetadata(original.getMetadataJson(), "submissionId");
+            if (submissionId != null) {
+                roundSubmissionRepository.findById(submissionId)
+                        .ifPresent(sub -> {
+                            if (sub.getPointsAwarded() != null) {
+                                int updatedSubPts = sub.getPointsAwarded() + pointsToReverse;
+                                sub.setPointsAwarded(updatedSubPts == 0 ? null : updatedSubPts);
+                                if (updatedSubPts == 0) {
+                                    sub.setScoredAt(null);
+                                }
+                                roundSubmissionRepository.saveAndFlush(sub);
+                            }
+                        });
+            }
+        }
 
         original.setUndone(true);
-        activityLogRepository.save(original);
+        activityLogRepository.saveAndFlush(original);
 
         String originalLabel = original.getTitle() != null ? original.getTitle() : original.getActionType();
         ActivityLog compensating = activityLogService.logEvent(
@@ -1207,7 +1255,7 @@ public class HostService {
                 "{\"undoneActivityId\":\"" + original.getId() + "\"}"
         );
         compensating.setUndone(true);
-        compensating = activityLogRepository.save(compensating);
+        compensating = activityLogRepository.saveAndFlush(compensating);
 
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(compensating));
     }
@@ -1231,37 +1279,37 @@ public class HostService {
         UserAccount user = userAccountRepository.findByIdForUpdate(submission.getUser().getId())
                 .orElseThrow(() -> ApiException.notFound("Submitting user not found"));
 
-        int previousPoints = submission.getPointsAwarded() != null ? submission.getPointsAwarded() : 0;
+        RoundScore existingRoundScore = roundScoreRepository
+                .findByRoundIdAndUserIdWithUser(submission.getRound().getId(), user.getId())
+                .orElse(null);
+        int previousPoints = existingRoundScore != null
+                ? safeInt(existingRoundScore.getPoints())
+                : (submission.getPointsAwarded() != null ? submission.getPointsAwarded() : 0);
         int newPoints = request.pointsAwarded();
         int delta = newPoints - previousPoints;
 
-        user.setScore(safeInt(user.getScore()) + delta);
-        UserAccount savedUser = userAccountRepository.save(user);
+        minigameService.applyConfirmedRoundPoints(
+                submission.getRound(),
+                user,
+                newPoints,
+                false,
+                "CONFIRMED",
+                trimToNull(request.hostNote()),
+                ActivityActionType.SUBMISSION_SCORED.name(),
+                request.metadataJson(),
+                false
+        );
 
         submission.setPointsAwarded(newPoints);
         submission.setHostNote(trimToNull(request.hostNote()));
         submission.setScoredAt(Instant.now());
-        RoundSubmission savedSubmission = roundSubmissionRepository.save(submission);
-
-        // Keep RoundScore leaderboard synchronized with scored submission
-        RoundScore roundScore = roundScoreRepository
-                .findByRoundIdAndUserIdWithUser(submission.getRound().getId(), savedUser.getId())
-                .orElseGet(() -> {
-                    RoundScore rs = new RoundScore();
-                    rs.setRound(submission.getRound());
-                    rs.setUser(savedUser);
-                    return rs;
-                });
-        roundScore.setPoints(newPoints);
-        roundScore.setStatus("CONFIRMED");
-        if (savedSubmission.getHostNote() != null) {
-            roundScore.setNote(savedSubmission.getHostNote());
-        }
-        roundScoreRepository.save(roundScore);
+        RoundSubmission savedSubmission = roundSubmissionRepository.saveAndFlush(submission);
+        UserAccount savedUser = userAccountRepository.findById(user.getId()).orElse(user);
 
         ActivityLog savedLog = activityLogService.logSubmissionScored(
                 savedUser,
                 submission.getRound(),
+                savedSubmission.getId(),
                 newPoints,
                 delta,
                 savedSubmission.getHostNote(),
@@ -1273,6 +1321,24 @@ public class HostService {
                 DtoMapper.toHostUser(savedUser),
                 DtoMapper.toActivityLog(savedLog)
         );
+    }
+
+    private static UUID extractUuidFromMetadata(String metadataJson, String fieldName) {
+        if (metadataJson == null || metadataJson.isBlank()) {
+            return null;
+        }
+        try {
+            tools.jackson.databind.JsonNode node = new tools.jackson.databind.ObjectMapper()
+                    .readTree(metadataJson)
+                    .get(fieldName);
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            String text = node.asString(null);
+            return (text != null && !text.isBlank()) ? UUID.fromString(text.trim()) : null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     @Transactional(readOnly = true)

@@ -12,6 +12,8 @@ public record UserProfileDto(
         String avatarColor,
         String badge,
         Integer score,
+        Integer totalScore,
+        Integer points,
         Integer monopolyCash,
         String secretMission,
         String secretMissionStatus,

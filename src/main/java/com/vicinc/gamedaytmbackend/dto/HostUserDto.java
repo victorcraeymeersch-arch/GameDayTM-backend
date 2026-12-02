@@ -13,6 +13,8 @@ public record HostUserDto(
         String avatarColor,
         String badge,
         Integer score,
+        Integer totalScore,
+        Integer points,
         Integer monopolyCash,
         String secretMission,
         String secretMissionStatus,

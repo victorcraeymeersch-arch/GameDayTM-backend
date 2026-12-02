@@ -462,6 +462,21 @@ public class MinigameService {
             String actionType,
             String metadataJson
     ) {
+        return applyConfirmedRoundPoints(round, user, newPoints, markOverridden, statusLabel, note, actionType, metadataJson, true);
+    }
+
+    @Transactional
+    public RoundScore applyConfirmedRoundPoints(
+            GameRound round,
+            UserAccount user,
+            int newPoints,
+            boolean markOverridden,
+            String statusLabel,
+            String note,
+            String actionType,
+            String metadataJson,
+            boolean writeActivityLog
+    ) {
         UserAccount lockedUser = userAccountRepository.findByIdForUpdate(user.getId())
                 .orElseThrow(() -> ApiException.notFound("User not found: " + user.getId()));
 
@@ -483,21 +498,23 @@ public class MinigameService {
         if (metadataJson != null) {
             score.setMetadataJson(trimToNull(metadataJson));
         }
-        RoundScore savedScore = roundScoreRepository.save(score);
+        RoundScore savedScore = roundScoreRepository.saveAndFlush(score);
 
         if (delta != 0) {
             int currentTotal = lockedUser.getScore() != null ? lockedUser.getScore() : 0;
             lockedUser.setScore(currentTotal + delta);
-            userAccountRepository.save(lockedUser);
-            activityLogService.logRoundScoreChanged(
-                    lockedUser,
-                    round,
-                    actionType,
-                    newPoints,
-                    delta,
-                    note,
-                    metadataJson
-            );
+            userAccountRepository.saveAndFlush(lockedUser);
+            if (writeActivityLog) {
+                activityLogService.logRoundScoreChanged(
+                        lockedUser,
+                        round,
+                        actionType,
+                        newPoints,
+                        delta,
+                        note,
+                        metadataJson
+                );
+            }
         }
 
         return savedScore;

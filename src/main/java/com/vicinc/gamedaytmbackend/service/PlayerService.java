@@ -151,8 +151,11 @@ public class PlayerService {
                 .map(DtoMapper::toNameChangeRequest)
                 .orElse(null);
 
+        UserProfileDto userProfile = DtoMapper.toUserProfile(user);
         return new PlayerDashboardResponse(
-                DtoMapper.toUserProfile(user),
+                userProfile,
+                userProfile.score(),
+                userProfile.totalScore(),
                 rank,
                 leaderboardUsers.size(),
                 activeRound,

@@ -37,6 +37,7 @@ public final class DtoMapper {
     public static UserProfileDto toUserProfile(UserAccount user) {
         Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(user.getSocialLinksJson());
         Object gamePrefs = JsonProfileHelper.parseGamePreferences(user.getGamePreferencesJson());
+        int totalScore = safeInt(user.getScore(), 0);
         return new UserProfileDto(
                 user.getId(),
                 user.getUsername(),
@@ -44,7 +45,9 @@ public final class DtoMapper {
                 user.getRole() != null ? user.getRole() : Role.PLAYER,
                 user.getAvatarColor(),
                 user.getBadge(),
-                safeInt(user.getScore(), 0),
+                totalScore,
+                totalScore,
+                totalScore,
                 safeInt(user.getMonopolyCash(), 0),
                 user.getSecretMission(),
                 nonBlankOrDefault(user.getSecretMissionStatus(), SecretMissionStatus.ACTIVE.name()),
@@ -65,6 +68,7 @@ public final class DtoMapper {
     public static HostUserDto toHostUser(UserAccount user) {
         Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(user.getSocialLinksJson());
         Object gamePrefs = JsonProfileHelper.parseGamePreferences(user.getGamePreferencesJson());
+        int totalScore = safeInt(user.getScore(), 0);
         return new HostUserDto(
                 user.getId(),
                 user.getUsername(),
@@ -72,7 +76,9 @@ public final class DtoMapper {
                 user.getRole() != null ? user.getRole() : Role.PLAYER,
                 user.getAvatarColor(),
                 user.getBadge(),
-                safeInt(user.getScore(), 0),
+                totalScore,
+                totalScore,
+                totalScore,
                 safeInt(user.getMonopolyCash(), 0),
                 user.getSecretMission(),
                 nonBlankOrDefault(user.getSecretMissionStatus(), SecretMissionStatus.ACTIVE.name()),
@@ -105,6 +111,7 @@ public final class DtoMapper {
     ) {
         Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(user.getSocialLinksJson());
         Object gamePrefs = JsonProfileHelper.parseGamePreferences(user.getGamePreferencesJson());
+        int totalScore = safeInt(user.getScore(), 0);
         return new LeaderboardEntryDto(
                 rank,
                 user.getId(),
@@ -113,7 +120,9 @@ public final class DtoMapper {
                 user.getDisplayName(),
                 user.getAvatarColor(),
                 user.getBadge(),
-                safeInt(user.getScore(), 0),
+                totalScore,
+                totalScore,
+                totalScore,
                 safeInt(user.getMonopolyCash(), 0),
                 activeRoundPoints,
                 activeRoundSuggestedPoints,
@@ -296,6 +305,7 @@ public final class DtoMapper {
     public static RoundScoreDto toRoundScore(RoundScore score, int rank) {
         UserAccount user = score.getUser();
         GameRound round = score.getRound();
+        Integer playerTotalScore = user != null ? safeInt(user.getScore(), 0) : null;
         return new RoundScoreDto(
                 rank,
                 score.getId(),
@@ -306,6 +316,7 @@ public final class DtoMapper {
                 user != null ? user.getAvatarColor() : null,
                 user != null ? user.getBadge() : null,
                 safeInt(score.getPoints(), 0),
+                playerTotalScore,
                 score.getSuggestedPoints(),
                 score.getRawMetric(),
                 score.getMetricLabel(),

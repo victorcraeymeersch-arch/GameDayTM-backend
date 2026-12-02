@@ -54,6 +54,22 @@ public class SchemaCompatibilityRunner implements ApplicationRunner {
                 "UPDATE user_accounts SET accepted_terms = false WHERE accepted_terms IS NULL",
                 "backfill user_accounts.accepted_terms"
         );
+        safeUpdate(
+                "UPDATE user_accounts SET score = 0 WHERE score IS NULL",
+                "backfill user_accounts.score"
+        );
+        safeUpdate(
+                "UPDATE user_accounts SET monopoly_cash = 1500 WHERE monopoly_cash IS NULL",
+                "backfill user_accounts.monopoly_cash"
+        );
+        safeUpdate(
+                "UPDATE user_accounts SET is_active = true WHERE is_active IS NULL AND (pending_activation IS NULL OR pending_activation = false)",
+                "backfill user_accounts.is_active"
+        );
+        safeUpdate(
+                "UPDATE round_scores SET points = 0 WHERE points IS NULL",
+                "backfill round_scores.points"
+        );
         backfillPlayerNumbers();
     }
 

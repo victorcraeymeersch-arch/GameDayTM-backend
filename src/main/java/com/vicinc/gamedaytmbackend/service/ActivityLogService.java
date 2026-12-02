@@ -189,12 +189,14 @@ public class ActivityLogService {
     public ActivityLog logSubmissionScored(
             UserAccount user,
             GameRound round,
+            UUID submissionId,
             int pointsAwarded,
             int scoreDelta,
             String hostNote,
             String metadataJson
     ) {
         String notePart = (hostNote != null && !hostNote.isBlank()) ? " — \"" + hostNote.trim() + "\"" : "";
+        String enrichedMetadata = enrichRoundMetadata(metadataJson, round != null ? round.getId() : null, submissionId);
         return logEvent(
                 user.getId(),
                 user.getDisplayName(),
@@ -203,7 +205,7 @@ public class ActivityLogService {
                 "Inzending beoordeeld met " + pointsAwarded + " pts" + notePart,
                 scoreDelta,
                 0,
-                metadataJson
+                enrichedMetadata
         );
     }
 
@@ -221,6 +223,7 @@ public class ActivityLogService {
                 ? actionType
                 : ActivityActionType.ROUND_SCORED.name();
         String notePart = (note != null && !note.isBlank()) ? " — " + note.trim() : "";
+        String enrichedMetadata = enrichRoundMetadata(metadataJson, round != null ? round.getId() : null, null);
         return logEvent(
                 user.getId(),
                 user.getDisplayName(),
@@ -229,8 +232,37 @@ public class ActivityLogService {
                 "Rondescore: " + roundPoints + " pts" + notePart,
                 scoreDelta,
                 0,
-                metadataJson
+                enrichedMetadata
         );
+    }
+
+    private static String enrichRoundMetadata(String existingMetadataJson, UUID roundId, UUID submissionId) {
+        if (roundId == null && submissionId == null) {
+            return trimToNull(existingMetadataJson);
+        }
+        try {
+            tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+            tools.jackson.databind.node.ObjectNode obj;
+            String trimmed = trimToNull(existingMetadataJson);
+            if (trimmed != null && trimmed.startsWith("{")) {
+                tools.jackson.databind.JsonNode parsed = mapper.readTree(trimmed);
+                obj = parsed.isObject() ? (tools.jackson.databind.node.ObjectNode) parsed : mapper.createObjectNode();
+            } else {
+                obj = mapper.createObjectNode();
+                if (trimmed != null) {
+                    obj.put("rawMetadata", trimmed);
+                }
+            }
+            if (roundId != null && !obj.has("roundId")) {
+                obj.put("roundId", roundId.toString());
+            }
+            if (submissionId != null && !obj.has("submissionId")) {
+                obj.put("submissionId", submissionId.toString());
+            }
+            return mapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return trimToNull(existingMetadataJson);
+        }
     }
 
     @Transactional

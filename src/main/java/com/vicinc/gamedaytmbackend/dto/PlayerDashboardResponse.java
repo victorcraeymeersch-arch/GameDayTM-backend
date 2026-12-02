@@ -6,6 +6,8 @@ import java.util.UUID;
 
 public record PlayerDashboardResponse(
         UserProfileDto user,
+        Integer score,
+        Integer totalScore,
         Integer rank,
         int totalPlayers,
         GameRoundDto activeRound,

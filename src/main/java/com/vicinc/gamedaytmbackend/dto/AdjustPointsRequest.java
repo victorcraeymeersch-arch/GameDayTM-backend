@@ -1,16 +1,42 @@
 package com.vicinc.gamedaytmbackend.dto;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
 
 public record AdjustPointsRequest(
-        @NotNull(message = "userId is required")
         UUID userId,
-        @NotNull(message = "delta is required")
+        UUID playerId,
         Integer delta,
-        @NotBlank(message = "reason is required")
+        Integer pointsDelta,
+        Integer points,
+        Integer amount,
         String reason,
+        String note,
         String metadataJson
 ) {
+    public UUID resolvedUserId() {
+        return userId != null ? userId : playerId;
+    }
+
+    public Integer resolvedDelta() {
+        if (delta != null) {
+            return delta;
+        }
+        if (pointsDelta != null) {
+            return pointsDelta;
+        }
+        if (points != null) {
+            return points;
+        }
+        return amount;
+    }
+
+    public String resolvedReason() {
+        if (reason != null && !reason.isBlank()) {
+            return reason.trim();
+        }
+        if (note != null && !note.isBlank()) {
+            return note.trim();
+        }
+        return "Punten aangepast door Host";
+    }
 }

@@ -6,6 +6,7 @@ import java.util.UUID;
 
 public record PublicStreamResponse(
         List<LeaderboardEntryDto> topLeaderboard,
+        List<LeaderboardEntryDto> leaderboard,
         GameRoundDto activeRound,
         List<RoundScoreDto> activeRoundStandings,
         List<VoteOptionSummaryDto> activeRoundVoteSummary,
@@ -13,6 +14,7 @@ public record PublicStreamResponse(
         List<UUID> votedUserIds,
         List<UUID> completedUserIds,
         List<ActivityLogDto> highlights,
+        List<ActivityLogDto> recentActivity,
         int totalPlayers,
         int activeRoundParticipants,
         long totalVotesInActiveRound,

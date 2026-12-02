@@ -92,6 +92,7 @@ public class PublicService {
         Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(player.getSocialLinksJson());
         Object gamePrefs = JsonProfileHelper.parseGamePreferences(player.getGamePreferencesJson());
 
+        int totalScore = player.getScore() != null ? player.getScore() : 0;
         return new PublicPlayerStatsResponse(
                 player.getId(),
                 player.getId(),
@@ -102,7 +103,9 @@ public class PublicService {
                 player.getBadge(),
                 rank,
                 players.size(),
-                player.getScore() != null ? player.getScore() : 0,
+                totalScore,
+                totalScore,
+                totalScore,
                 player.getAge(),
                 player.getBio(),
                 socialLinks,
@@ -237,12 +240,14 @@ public class PublicService {
 
         return new PublicStreamResponse(
                 topLeaderboard,
+                topLeaderboard,
                 activeRound,
                 activeStandings,
                 activeVoteSummary,
                 submittedUserIds,
                 votedUserIds,
                 completedUserIds,
+                highlights,
                 highlights,
                 players.size(),
                 participantCount,
