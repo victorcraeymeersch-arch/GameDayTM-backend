@@ -29,7 +29,9 @@ public record PublicPlayerStatsResponse(
         int bestRoundPoints,
         double averageRoundPoints,
         List<ScoreProgressionPointDto> scoreProgression,
+        List<ScoreProgressionPointDto> scoreHistory,
         List<PlayerRoundStatDto> roundHistory,
+        List<PlayerRoundStatDto> roundBreakdown,
         Instant createdAt
 ) {
 }

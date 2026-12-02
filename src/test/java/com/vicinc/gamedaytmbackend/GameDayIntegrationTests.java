@@ -1775,6 +1775,251 @@ class GameDayIntegrationTests {
         assertThat(conflictRes.getResponse().getContentAsString()).doesNotContain("at com.vicinc.");
     }
 
+    @Test
+    void completePlayerGraphHistoryIncludesStartRoundsSecretMissionAndNonRoundUndo() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID graphPlayerId = null;
+        UUID round1Id = null;
+        UUID round2Id = null;
+        UUID originalActiveRoundId = gameRoundRepository.findByStatusOrderBySortOrderAscCreatedAtAsc("ACTIVE")
+                .stream()
+                .map(com.vicinc.gamedaytmbackend.domain.GameRound::getId)
+                .findFirst()
+                .orElse(null);
+
+        try {
+            // 1. Invite player with 5 start points & secret mission (no SMTP/Resend in test -> NOT_CONFIGURED, never throws)
+            MvcResult inviteRes = mockMvc.perform(post("/api/host/players/invite")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "graphplayer",
+                                      "displayName": "Graph Player",
+                                      "email": "graphplayer@example.com",
+                                      "startingPoints": 5,
+                                      "secretMission": "Lach hard tijdens de quiz"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.emailSent").value(false))
+                    .andExpect(jsonPath("$.emailStatus").value("NOT_CONFIGURED"))
+                    .andExpect(jsonPath("$.emailMessage").isNotEmpty())
+                    .andExpect(jsonPath("$.activationUrl").value(containsString("/activate?token=")))
+                    .andExpect(jsonPath("$.user.emailStatus").value("NOT_CONFIGURED"))
+                    .andExpect(jsonPath("$.user.activationUrl").value(containsString("/activate?token=")))
+                    .andReturn();
+
+            JsonNode inviteJson = objectMapper.readTree(inviteRes.getResponse().getContentAsString());
+            graphPlayerId = UUID.fromString(inviteJson.get("user").get("id").asString());
+
+            // 2. Resend invite via POST /api/host/players/{id}/resend-invite -> generates fresh activation link + emailStatus
+            MvcResult resendRes = mockMvc.perform(post("/api/host/players/" + graphPlayerId + "/resend-invite")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.emailSent").value(false))
+                    .andExpect(jsonPath("$.emailStatus").value("NOT_CONFIGURED"))
+                    .andExpect(jsonPath("$.emailMessage").isNotEmpty())
+                    .andExpect(jsonPath("$.activationUrl").value(containsString("/activate?token=")))
+                    .andReturn();
+            String freshToken = objectMapper.readTree(resendRes.getResponse().getContentAsString())
+                    .get("activationToken")
+                    .asString();
+
+            // Activate player (must preserve 5 starting points)
+            MvcResult activateRes = mockMvc.perform(post("/api/auth/activate")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "token": "%s",
+                                      "displayName": "Graph Player",
+                                      "password": "graphPassword123",
+                                      "acceptedTerms": true
+                                    }
+                                    """.formatted(freshToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(5))
+                    .andReturn();
+            String playerToken = objectMapper.readTree(activateRes.getResponse().getContentAsString()).get("token").asString();
+
+            // Resend-invite after activation should cleanly return 409 Conflict
+            mockMvc.perform(post("/api/host/players/" + graphPlayerId + "/resend-invite")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isConflict());
+
+            // 3. Round 1 (+12 pts)
+            MvcResult r1Res = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Trivia Duel 1",
+                                      "category": "QUIZ",
+                                      "builtInType": "TRIVIA",
+                                      "status": "ACTIVE"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            round1Id = UUID.fromString(objectMapper.readTree(r1Res.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/host/rounds/" + round1Id + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "playerId": "%s",
+                                      "points": 12
+                                    }
+                                    """.formatted(graphPlayerId)))
+                    .andExpect(status().isOk());
+
+            // 4. Round 2 (+8 pts, updated once from 6 to 8 so ROUND_SCORED logs must NOT double-count!)
+            MvcResult r2Res = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Reaction Sprint",
+                                      "category": "MINIGAME",
+                                      "builtInType": "REACTION_TEST",
+                                      "status": "ACTIVE"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            round2Id = UUID.fromString(objectMapper.readTree(r2Res.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/host/rounds/" + round2Id + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "playerId": "%s",
+                                      "points": 6
+                                    }
+                                    """.formatted(graphPlayerId)))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(post("/api/host/rounds/" + round2Id + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "playerId": "%s",
+                                      "points": 8
+                                    }
+                                    """.formatted(graphPlayerId)))
+                    .andExpect(status().isOk());
+
+            // 5. Secret mission (+5 pts -> 5 + 12 + 8 + 5 = 30)
+            mockMvc.perform(post("/api/host/players/" + graphPlayerId + "/secret-mission/complete")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "bonusPoints": 5,
+                                      "reason": "Opdracht geweldig uitgevoerd"
+                                    }
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(30));
+
+            // 6. Loose host bonus (+7 pts -> 37) and immediately undo it (37 -> 30), then permanent +3 bonus (30 -> 33)
+            mockMvc.perform(post("/api/host/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "userId": "%s",
+                                      "delta": 7,
+                                      "reason": "Foutje bonus"
+                                    }
+                                    """.formatted(graphPlayerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(37));
+
+            mockMvc.perform(post("/api/host/undo-last")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(30));
+
+            mockMvc.perform(post("/api/host/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "userId": "%s",
+                                      "delta": 3,
+                                      "reason": "Fair play bonus"
+                                    }
+                                    """.formatted(graphPlayerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(33));
+
+            // 7. Verify public stats & player/me graph data:
+            // Timeline items: Startpunten (+5 -> 5), Trivia Duel 1 (+12 -> 17), Reaction Sprint (+8 -> 25),
+            // Secret mission (+5 -> 30), Foutje bonus (+7 -> 37), Ongedaan gemaakt (-7 -> 30), Fair play (+3 -> 33).
+            MvcResult statsRes = mockMvc.perform(get("/api/public/players/" + graphPlayerId + "/stats"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(33))
+                    .andExpect(jsonPath("$.roundsPlayed").value(2))
+                    .andExpect(jsonPath("$.roundBreakdown.length()").value(2))
+                    .andExpect(jsonPath("$.roundBreakdown[0].roundTitle").value("Trivia Duel 1"))
+                    .andExpect(jsonPath("$.roundBreakdown[0].pointsDelta").value(12))
+                    .andExpect(jsonPath("$.roundBreakdown[1].roundTitle").value("Reaction Sprint"))
+                    .andExpect(jsonPath("$.roundBreakdown[1].pointsDelta").value(8))
+                    .andExpect(jsonPath("$.scoreHistory.length()").value(7))
+                    .andExpect(jsonPath("$.scoreHistory[0].label").value("Startpunten"))
+                    .andExpect(jsonPath("$.scoreHistory[0].pointsDelta").value(5))
+                    .andExpect(jsonPath("$.scoreHistory[0].cumulativeScore").value(5))
+                    .andExpect(jsonPath("$.scoreHistory[-1].cumulativeScore").value(33))
+                    .andReturn();
+
+            JsonNode statsJson = objectMapper.readTree(statsRes.getResponse().getContentAsString());
+            assertThat(statsJson.get("scoreProgression")).isEqualTo(statsJson.get("scoreHistory"));
+            assertThat(statsJson.get("roundHistory")).isEqualTo(statsJson.get("roundBreakdown"));
+
+            int runningCheck = 0;
+            for (JsonNode point : statsJson.get("scoreHistory")) {
+                runningCheck += point.get("pointsDelta").asInt();
+                assertThat(point.get("cumulativeScore").asInt()).isEqualTo(runningCheck);
+            }
+            assertThat(runningCheck).isEqualTo(33);
+
+            // Player /me returns identical scoreHistory & roundBreakdown
+            MvcResult meRes = mockMvc.perform(get("/api/player/me")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + playerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(33))
+                    .andExpect(jsonPath("$.scoreHistory.length()").value(7))
+                    .andExpect(jsonPath("$.roundBreakdown.length()").value(2))
+                    .andReturn();
+
+            JsonNode meJson = objectMapper.readTree(meRes.getResponse().getContentAsString());
+            assertThat(meJson.get("scoreHistory").get(6).get("cumulativeScore").asInt()).isEqualTo(33);
+        } finally {
+            if (round2Id != null) {
+                mockMvc.perform(delete("/api/host/rounds/" + round2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (round1Id != null) {
+                mockMvc.perform(delete("/api/host/rounds/" + round1Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (graphPlayerId != null && userAccountRepository.existsById(graphPlayerId)) {
+                mockMvc.perform(delete("/api/host/players/" + graphPlayerId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (originalActiveRoundId != null) {
+                mockMvc.perform(patch("/api/host/rounds/" + originalActiveRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"));
+            }
+        }
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

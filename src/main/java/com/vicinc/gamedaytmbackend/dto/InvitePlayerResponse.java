@@ -8,6 +8,8 @@ public record InvitePlayerResponse(
         String activationUrl,
         Instant expiresAt,
         boolean emailSent,
-        String emailStatusMessage
+        String emailStatus,
+        String emailStatusMessage,
+        String emailMessage
 ) {
 }

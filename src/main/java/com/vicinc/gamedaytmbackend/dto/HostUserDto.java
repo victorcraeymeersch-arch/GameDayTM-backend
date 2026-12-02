@@ -31,6 +31,9 @@ public record HostUserDto(
         Boolean secretMissionHidden,
         Boolean pendingActivation,
         Boolean acceptedTerms,
-        Instant activatedAt
+        Instant activatedAt,
+        String emailStatus,
+        String emailMessage,
+        String activationUrl
 ) {
 }

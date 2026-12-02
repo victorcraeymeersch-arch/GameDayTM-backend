@@ -66,6 +66,15 @@ public final class DtoMapper {
     }
 
     public static HostUserDto toHostUser(UserAccount user) {
+        return toHostUser(user, null, null, null);
+    }
+
+    public static HostUserDto toHostUser(
+            UserAccount user,
+            String emailStatus,
+            String emailMessage,
+            String activationUrl
+    ) {
         Map<String, String> socialLinks = JsonProfileHelper.parseSocialLinks(user.getSocialLinksJson());
         Object gamePrefs = JsonProfileHelper.parseGamePreferences(user.getGamePreferencesJson());
         int totalScore = safeInt(user.getScore(), 0);
@@ -95,7 +104,10 @@ public final class DtoMapper {
                 user.getSecretMissionHidden(),
                 user.getPendingActivation(),
                 user.getAcceptedTerms(),
-                user.getActivatedAt()
+                user.getActivatedAt(),
+                emailStatus,
+                emailMessage,
+                activationUrl
         );
     }
 

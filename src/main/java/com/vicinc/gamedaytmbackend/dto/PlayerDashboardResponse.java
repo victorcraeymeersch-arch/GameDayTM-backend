@@ -24,7 +24,9 @@ public record PlayerDashboardResponse(
         List<ActivityLogDto> recentActivity,
         Instant expiresAt,
         List<ScoreProgressionPointDto> scoreProgression,
+        List<ScoreProgressionPointDto> scoreHistory,
         List<PlayerRoundStatDto> roundHistory,
+        List<PlayerRoundStatDto> roundBreakdown,
         NameChangeRequestDto pendingNameChangeRequest
 ) {
 }

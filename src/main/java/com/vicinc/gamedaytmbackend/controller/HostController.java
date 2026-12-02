@@ -98,7 +98,12 @@ public class HostController {
         return hostService.invitePlayer(request);
     }
 
-    @PostMapping({"/users/{userId}/resend-activation", "/players/{userId}/resend-activation"})
+    @PostMapping({
+            "/users/{userId}/resend-activation",
+            "/players/{userId}/resend-activation",
+            "/users/{userId}/resend-invite",
+            "/players/{userId}/resend-invite"
+    })
     public InvitePlayerResponse resendActivation(@PathVariable UUID userId) {
         return hostService.resendActivation(userId);
     }

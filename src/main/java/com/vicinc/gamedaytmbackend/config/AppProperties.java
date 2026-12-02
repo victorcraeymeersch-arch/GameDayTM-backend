@@ -22,6 +22,8 @@ public class AppProperties {
     private String allowedOrigins = NETLIFY_FRONTEND_ORIGIN + ",http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173";
     private String frontendUrl = NETLIFY_FRONTEND_ORIGIN;
     private String mailFrom = "noreply@gamedaytm.local";
+    private String mailApiKey = "";
+    private String mailApiUrl = "https://api.resend.com/emails";
     private long sessionDurationHours = 24;
     private Stream stream = new Stream();
     private Seed seed = new Seed();
@@ -65,6 +67,22 @@ public class AppProperties {
 
     public void setMailFrom(String mailFrom) {
         this.mailFrom = mailFrom;
+    }
+
+    public String getMailApiKey() {
+        return mailApiKey;
+    }
+
+    public void setMailApiKey(String mailApiKey) {
+        this.mailApiKey = mailApiKey;
+    }
+
+    public String getMailApiUrl() {
+        return (mailApiUrl == null || mailApiUrl.isBlank()) ? "https://api.resend.com/emails" : mailApiUrl.trim();
+    }
+
+    public void setMailApiUrl(String mailApiUrl) {
+        this.mailApiUrl = mailApiUrl;
     }
 
     public Stream getStream() {

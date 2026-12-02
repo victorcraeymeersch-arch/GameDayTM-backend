@@ -214,7 +214,12 @@ public class HostService {
 
         UserAccount saved = userAccountRepository.save(user);
         String activationUrl = buildActivationUrl(token);
-        emailService.sendActivationInvite(saved.getEmail(), saved.getDisplayName(), saved.getUsername(), activationUrl);
+        EmailService.EmailDispatchResult mailResult = emailService.sendActivationInvite(
+                saved.getEmail(),
+                saved.getDisplayName(),
+                saved.getUsername(),
+                activationUrl
+        );
         String createInviteDetail = startingScore != 0
                 ? "@" + saved.getUsername() + " wacht op activatie (startscore: " + startingScore + " pts)"
                 : "@" + saved.getUsername() + " wacht op activatie";
@@ -228,7 +233,7 @@ public class HostService {
                 0,
                 null
         );
-        return DtoMapper.toHostUser(saved);
+        return DtoMapper.toHostUser(saved, mailResult.emailStatus(), mailResult.statusMessage(), activationUrl);
     }
 
     @Transactional
@@ -287,12 +292,20 @@ public class HostService {
                 null
         );
 
+        HostUserDto userDto = DtoMapper.toHostUser(
+                saved,
+                mailResult.emailStatus(),
+                mailResult.statusMessage(),
+                activationUrl
+        );
         return new InvitePlayerResponse(
-                DtoMapper.toHostUser(saved),
+                userDto,
                 token,
                 activationUrl,
                 expiresAt,
                 mailResult.sent(),
+                mailResult.emailStatus(),
+                mailResult.statusMessage(),
                 mailResult.statusMessage()
         );
     }
@@ -321,12 +334,20 @@ public class HostService {
                 activationUrl
         );
 
+        HostUserDto userDto = DtoMapper.toHostUser(
+                saved,
+                mailResult.emailStatus(),
+                mailResult.statusMessage(),
+                activationUrl
+        );
         return new InvitePlayerResponse(
-                DtoMapper.toHostUser(saved),
+                userDto,
                 token,
                 activationUrl,
                 expiresAt,
                 mailResult.sent(),
+                mailResult.emailStatus(),
+                mailResult.statusMessage(),
                 mailResult.statusMessage()
         );
     }

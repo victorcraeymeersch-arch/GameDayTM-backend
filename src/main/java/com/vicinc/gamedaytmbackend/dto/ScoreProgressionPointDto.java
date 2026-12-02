@@ -8,7 +8,10 @@ public record ScoreProgressionPointDto(
         String label,
         int pointsDelta,
         int cumulativeScore,
+        int totalScore,
         UUID roundId,
+        String roundTitle,
+        String category,
         String source
 ) {
 }

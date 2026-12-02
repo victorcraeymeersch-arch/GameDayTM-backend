@@ -172,6 +172,8 @@ public class PlayerService {
                 recentActivity,
                 principal.expiresAt(),
                 myStats.scoreProgression(),
+                myStats.scoreProgression(),
+                myStats.roundHistory(),
                 myStats.roundHistory(),
                 pendingNameChange
         );

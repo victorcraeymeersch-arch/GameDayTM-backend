@@ -18,4 +18,6 @@ public interface ActivityLogRepository extends JpaRepository<ActivityLog, UUID> 
     Optional<ActivityLog> findTop1ByUndoneFalseOrderByCreatedAtDesc();
 
     List<ActivityLog> findByTargetUserIdAndUndoneFalseOrderByCreatedAtAsc(UUID targetUserId);
+
+    List<ActivityLog> findByTargetUserIdOrderByCreatedAtAsc(UUID targetUserId);
 }

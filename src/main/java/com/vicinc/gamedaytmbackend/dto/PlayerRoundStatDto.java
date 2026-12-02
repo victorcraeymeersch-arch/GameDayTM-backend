@@ -10,11 +10,14 @@ public record PlayerRoundStatDto(
         String builtInType,
         String status,
         int pointsEarned,
+        int points,
+        int pointsDelta,
         Integer rankInRound,
         int participantCount,
         boolean isMvp,
         Integer durationSeconds,
         Instant startedAt,
-        Instant finishedAt
+        Instant finishedAt,
+        Instant timestamp
 ) {
 }

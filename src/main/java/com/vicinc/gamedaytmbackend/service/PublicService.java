@@ -117,6 +117,8 @@ public class PublicService {
                 stats.bestRoundPoints(),
                 stats.averageRoundPoints(),
                 stats.scoreProgression(),
+                stats.scoreProgression(),
+                stats.roundHistory(),
                 stats.roundHistory(),
                 player.getCreatedAt()
         );
