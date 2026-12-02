@@ -12,6 +12,7 @@ public record UpsertRoundScoreRequest(
         String metricLabel,
         String note,
         String metadataJson,
-        Boolean overrideSuggested
+        Boolean overrideSuggested,
+        Boolean applyMultiplier
 ) {
 }

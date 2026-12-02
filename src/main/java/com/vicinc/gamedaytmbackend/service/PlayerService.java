@@ -20,11 +20,11 @@ import com.vicinc.gamedaytmbackend.dto.VoteOptionSummaryDto;
 import com.vicinc.gamedaytmbackend.exception.ApiException;
 import com.vicinc.gamedaytmbackend.repository.GameRoundRepository;
 import com.vicinc.gamedaytmbackend.repository.RoundSubmissionRepository;
-import com.vicinc.gamedaytmbackend.repository.RoundVoteRepository;
 import com.vicinc.gamedaytmbackend.repository.UserAccountRepository;
 import com.vicinc.gamedaytmbackend.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +38,6 @@ public class PlayerService {
     private final UserAccountRepository userAccountRepository;
     private final GameRoundRepository gameRoundRepository;
     private final RoundSubmissionRepository roundSubmissionRepository;
-    private final RoundVoteRepository roundVoteRepository;
     private final RoundStandingsService roundStandingsService;
     private final ActivityLogService activityLogService;
     private final MinigameService minigameService;
@@ -47,7 +46,6 @@ public class PlayerService {
             UserAccountRepository userAccountRepository,
             GameRoundRepository gameRoundRepository,
             RoundSubmissionRepository roundSubmissionRepository,
-            RoundVoteRepository roundVoteRepository,
             RoundStandingsService roundStandingsService,
             ActivityLogService activityLogService,
             MinigameService minigameService
@@ -55,7 +53,6 @@ public class PlayerService {
         this.userAccountRepository = userAccountRepository;
         this.gameRoundRepository = gameRoundRepository;
         this.roundSubmissionRepository = roundSubmissionRepository;
-        this.roundVoteRepository = roundVoteRepository;
         this.roundStandingsService = roundStandingsService;
         this.activityLogService = activityLogService;
         this.minigameService = minigameService;
@@ -84,33 +81,42 @@ public class PlayerService {
                 ? DtoMapper.toGameRound(activeRoundEntity, false)
                 : null;
 
-        List<RoundSubmissionDto> mySubmissions = activeRoundEntity == null
+        RoundStandingsService.RoundLiveSnapshot snapshot = activeRoundEntity != null
+                ? roundStandingsService.buildRoundSnapshot(activeRoundEntity, leaderboardUsers)
+                : null;
+
+        List<RoundSubmissionDto> mySubmissions = snapshot == null
                 ? List.of()
-                : roundSubmissionRepository
-                        .findByRoundIdAndUserIdOrderByCreatedAtDesc(activeRoundEntity.getId(), user.getId())
-                        .stream()
+                : snapshot.submissions().stream()
+                        .filter(s -> s.getUser() != null && user.getId().equals(s.getUser().getId()))
+                        .sorted(Comparator.comparing(RoundSubmission::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                         .map(DtoMapper::toSubmission)
                         .toList();
 
         RoundSubmissionDto latestSubmission = mySubmissions.isEmpty() ? null : mySubmissions.get(0);
 
-        List<RoundScoreDto> activeRoundStandings = activeRoundEntity != null
-                ? roundStandingsService.getRoundLeaderboard(activeRoundEntity.getId())
+        List<RoundScoreDto> activeRoundStandings = snapshot != null
+                ? snapshot.roundLeaderboard()
                 : List.of();
         RoundScoreDto myRoundScore = activeRoundStandings.stream()
                 .filter(s -> user.getId().equals(s.userId()))
                 .findFirst()
                 .orElse(null);
 
-        RoundVoteDto myVote = activeRoundEntity == null
+        RoundVoteDto myVote = snapshot == null
                 ? null
-                : roundVoteRepository.findByRoundIdAndVoterId(activeRoundEntity.getId(), user.getId())
+                : snapshot.votes().stream()
+                        .filter(v -> v.getVoter() != null && user.getId().equals(v.getVoter().getId()))
+                        .findFirst()
                         .map(DtoMapper::toRoundVote)
                         .orElse(null);
 
-        List<VoteOptionSummaryDto> activeRoundVoteSummary = activeRoundEntity != null
-                ? roundStandingsService.getVoteSummary(activeRoundEntity.getId())
+        List<VoteOptionSummaryDto> activeRoundVoteSummary = snapshot != null
+                ? snapshot.voteSummary()
                 : List.of();
+        List<UUID> submittedUserIds = snapshot != null ? snapshot.submittedUserIds() : List.of();
+        List<UUID> votedUserIds = snapshot != null ? snapshot.votedUserIds() : List.of();
+        List<UUID> completedUserIds = snapshot != null ? snapshot.completedUserIds() : List.of();
 
         Map<UUID, RoundScoreDto> roundScoreByUser = activeRoundStandings.stream()
                 .filter(s -> s.userId() != null)
@@ -141,6 +147,9 @@ public class PlayerService {
                 myVote,
                 activeRoundStandings,
                 activeRoundVoteSummary,
+                submittedUserIds,
+                votedUserIds,
+                completedUserIds,
                 leaderboard,
                 recentActivity,
                 principal.expiresAt()

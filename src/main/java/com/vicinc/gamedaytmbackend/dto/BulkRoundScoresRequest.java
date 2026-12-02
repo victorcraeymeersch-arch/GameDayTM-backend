@@ -9,7 +9,8 @@ import java.util.UUID;
 public record BulkRoundScoresRequest(
         @NotEmpty(message = "scores list cannot be empty")
         List<@Valid ScoreEntry> scores,
-        String reason
+        String reason,
+        Boolean applyMultiplier
 ) {
     public record ScoreEntry(
             @NotNull(message = "userId is required")

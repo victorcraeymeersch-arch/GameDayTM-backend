@@ -51,6 +51,11 @@ public class RoundStandingsService {
     public record RoundLiveSnapshot(
             List<RoundScoreDto> roundLeaderboard,
             List<RoundParticipantDto> participants,
+            List<UUID> submittedUserIds,
+            List<UUID> votedUserIds,
+            List<UUID> completedUserIds,
+            int participatedCount,
+            int totalPlayers,
             List<RoundSubmission> submissions,
             List<RoundVote> votes,
             List<VoteOptionSummaryDto> voteSummary
@@ -74,7 +79,31 @@ public class RoundStandingsService {
         List<VoteOptionSummaryDto> voteSummary = summarizeVotes(votes, submissions);
         List<RoundParticipantDto> participants = buildParticipants(activePlayers, rawScores, submissions, votes);
 
-        return new RoundLiveSnapshot(roundLeaderboard, participants, submissions, votes, voteSummary);
+        List<UUID> submittedUserIds = participants.stream()
+                .filter(RoundParticipantDto::hasSubmitted)
+                .map(RoundParticipantDto::userId)
+                .toList();
+        List<UUID> votedUserIds = participants.stream()
+                .filter(RoundParticipantDto::hasVoted)
+                .map(RoundParticipantDto::userId)
+                .toList();
+        List<UUID> completedUserIds = participants.stream()
+                .filter(RoundParticipantDto::hasParticipated)
+                .map(RoundParticipantDto::userId)
+                .toList();
+
+        return new RoundLiveSnapshot(
+                roundLeaderboard,
+                participants,
+                submittedUserIds,
+                votedUserIds,
+                completedUserIds,
+                completedUserIds.size(),
+                activePlayers.size(),
+                submissions,
+                votes,
+                voteSummary
+        );
     }
 
     @Transactional(readOnly = true)
@@ -112,10 +141,11 @@ public class RoundStandingsService {
     }
 
     public List<VoteOptionSummaryDto> summarizeVotes(List<RoundVote> votes, List<RoundSubmission> submissions) {
-        if (votes.isEmpty()) {
+        if (votes == null || votes.isEmpty()) {
             return List.of();
         }
         Map<UUID, RoundSubmission> submissionById = submissions.stream()
+                .filter(s -> s.getId() != null)
                 .collect(Collectors.toMap(RoundSubmission::getId, s -> s, (a, b) -> a));
 
         record BucketKey(String key, String label, UUID targetUserId, UUID submissionId) {
@@ -139,7 +169,8 @@ public class RoundStandingsService {
                         targetUserId = sub.getUser().getId();
                     }
                 } else {
-                    label = "Inzending " + submissionId.toString().substring(0, 6);
+                    String idStr = submissionId.toString();
+                    label = "Inzending " + idStr.substring(0, Math.min(6, idStr.length()));
                 }
             } else if (vote.getTargetUser() != null) {
                 key = "USER:" + vote.getTargetUser().getId();
@@ -182,16 +213,16 @@ public class RoundStandingsService {
             List<RoundVote> votes
     ) {
         Map<UUID, RoundScore> scoreByUser = scores.stream()
-                .filter(s -> s.getUser() != null)
+                .filter(s -> s.getUser() != null && s.getUser().getId() != null)
                 .collect(Collectors.toMap(s -> s.getUser().getId(), s -> s, (a, b) -> a));
 
         Set<UUID> submittedUserIds = submissions.stream()
-                .filter(s -> s.getUser() != null)
+                .filter(s -> s.getUser() != null && s.getUser().getId() != null)
                 .map(s -> s.getUser().getId())
                 .collect(Collectors.toSet());
 
         Set<UUID> votedUserIds = votes.stream()
-                .filter(v -> v.getVoter() != null)
+                .filter(v -> v.getVoter() != null && v.getVoter().getId() != null)
                 .map(v -> v.getVoter().getId())
                 .collect(Collectors.toSet());
 
@@ -200,6 +231,12 @@ public class RoundStandingsService {
             RoundScore rs = scoreByUser.get(player.getId());
             boolean submitted = submittedUserIds.contains(player.getId());
             boolean voted = votedUserIds.contains(player.getId());
+            Integer roundPoints = rs != null && rs.getPoints() != null ? rs.getPoints() : 0;
+            Integer suggestedPoints = rs != null ? rs.getSuggestedPoints() : null;
+            String status = rs != null ? rs.getStatus() : (submitted || voted ? "PARTICIPATED" : "WAITING");
+            boolean participated = submitted || voted || roundPoints != 0 || suggestedPoints != null
+                    || (status != null && !"WAITING".equalsIgnoreCase(status) && !"PENDING".equalsIgnoreCase(status));
+
             participants.add(new RoundParticipantDto(
                     player.getId(),
                     player.getUsername(),
@@ -208,10 +245,11 @@ public class RoundStandingsService {
                     player.getBadge(),
                     submitted,
                     voted,
-                    rs != null ? rs.getPoints() : 0,
-                    rs != null ? rs.getSuggestedPoints() : null,
+                    participated,
+                    roundPoints,
+                    suggestedPoints,
                     rs != null ? rs.getMetricLabel() : null,
-                    rs != null ? rs.getStatus() : (submitted || voted ? "PARTICIPATED" : "WAITING")
+                    status
             ));
         }
         return participants;

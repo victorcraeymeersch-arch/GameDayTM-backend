@@ -812,6 +812,105 @@ class GameDayIntegrationTests {
         }
     }
 
+    @Test
+    void publicGameEndpointReactionTestScoreMultiplierAndProgressWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        String alexToken = loginAndGetToken("alex", "alex123");
+        UUID alexId = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow().getId();
+
+        UUID originalActiveRoundId = gameRoundRepository
+                .findByStatusOrderBySortOrderAscCreatedAtAsc(com.vicinc.gamedaytmbackend.domain.RoundStatus.ACTIVE.name())
+                .stream()
+                .findFirst()
+                .map(com.vicinc.gamedaytmbackend.domain.GameRound::getId)
+                .orElse(null);
+
+        UUID reactionTestRoundId = null;
+
+        try {
+            // 1. Create a REACTION_TEST round with scoreMultiplier=2 and explicit rules
+            MvcResult created = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Dubbele Reactie Test",
+                                      "category": "WEB_MINIGAME",
+                                      "mode": "REACTION_TEST",
+                                      "rules": "Klik zodra het scherm groen wordt! Dubbele punten actief.",
+                                      "scoreMultiplier": 2,
+                                      "status": "ACTIVE"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.mode").value("REACTION_TEST"))
+                    .andExpect(jsonPath("$.scoreMultiplier").value(2))
+                    .andExpect(jsonPath("$.rules").value("Klik zodra het scherm groen wordt! Dubbele punten actief."))
+                    .andExpect(jsonPath("$.autoScoringEnabled").value(true))
+                    .andReturn();
+            reactionTestRoundId = UUID.fromString(objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asString());
+
+            // 2. Player sends REACTION_TEST action using frontend alias "reactionMs" -> suggested 25 * 2 = 50
+            mockMvc.perform(post("/api/player/rounds/" + reactionTestRoundId + "/action")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + alexToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"actionType": "REACTION_TEST", "reactionMs": 190}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.actionType").value("REACTION_TEST"))
+                    .andExpect(jsonPath("$.roundScore.suggestedPoints").value(50));
+
+            // 3. GET /api/public/game returns active round, leaderboard with id+userId, completedUserIds, no secrets
+            MvcResult gameRes = mockMvc.perform(get("/api/public/game"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hasActiveRound").value(true))
+                    .andExpect(jsonPath("$.round.id").value(reactionTestRoundId.toString()))
+                    .andExpect(jsonPath("$.activeRound.scoreMultiplier").value(2))
+                    .andExpect(jsonPath("$.completedUserIds", hasItem(alexId.toString())))
+                    .andExpect(jsonPath("$.participatedCount").value(greaterThanOrEqualTo(1)))
+                    .andExpect(jsonPath("$.leaderboard[0].userId").isNotEmpty())
+                    .andReturn();
+            assertThat(gameRes.getResponse().getContentAsString()).doesNotContain("secretMission");
+
+            // 4. GET /api/public/game?roundId=... also works cleanly
+            mockMvc.perform(get("/api/public/game?roundId=" + reactionTestRoundId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.round.id").value(reactionTestRoundId.toString()));
+
+            // 5. Finish the active round -> GET /api/public/game & /api/public/rounds/active/live return 200 with NO_ACTIVE_ROUND
+            mockMvc.perform(patch("/api/host/rounds/" + reactionTestRoundId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"status": "FINISHED", "autoScoringEnabled": false}
+                                    """))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/public/game"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hasActiveRound").value(false))
+                    .andExpect(jsonPath("$.status").value("NO_ACTIVE_ROUND"))
+                    .andExpect(jsonPath("$.leaderboard", hasSize(greaterThanOrEqualTo(5))));
+
+            mockMvc.perform(get("/api/public/rounds/active/live"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hasActiveRound").value(false))
+                    .andExpect(jsonPath("$.status").value("NO_ACTIVE_ROUND"));
+        } finally {
+            if (reactionTestRoundId != null) {
+                mockMvc.perform(delete("/api/host/rounds/" + reactionTestRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            if (originalActiveRoundId != null) {
+                mockMvc.perform(patch("/api/host/rounds/" + originalActiveRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"));
+            }
+        }
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

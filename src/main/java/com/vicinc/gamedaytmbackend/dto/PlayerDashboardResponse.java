@@ -2,6 +2,7 @@ package com.vicinc.gamedaytmbackend.dto;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 public record PlayerDashboardResponse(
         UserProfileDto user,
@@ -14,6 +15,9 @@ public record PlayerDashboardResponse(
         RoundVoteDto myVote,
         List<RoundScoreDto> activeRoundStandings,
         List<VoteOptionSummaryDto> activeRoundVoteSummary,
+        List<UUID> submittedUserIds,
+        List<UUID> votedUserIds,
+        List<UUID> completedUserIds,
         List<LeaderboardEntryDto> leaderboard,
         List<ActivityLogDto> recentActivity,
         Instant expiresAt

@@ -45,8 +45,14 @@ public class GameRound {
     @Column(name = "sort_order", nullable = false)
     private Integer sortOrder = 0;
 
-    @Column(name = "auto_scoring_enabled", nullable = false)
+    @Column(name = "auto_scoring_enabled")
     private Boolean autoScoringEnabled = false;
+
+    @Column(name = "score_multiplier")
+    private Integer scoreMultiplier = 1;
+
+    @Column(name = "rules", columnDefinition = "TEXT")
+    private String rules;
 
     @Column(name = "duration_seconds")
     private Integer durationSeconds;
@@ -65,6 +71,18 @@ public class GameRound {
 
     @PrePersist
     protected void onCreate() {
+        applyDefaults();
+        if (this.createdAt == null) {
+            this.createdAt = Instant.now();
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        applyDefaults();
+    }
+
+    private void applyDefaults() {
         if (this.category == null || this.category.isBlank()) {
             this.category = RoundCategory.CUSTOM.name();
         }
@@ -80,8 +98,8 @@ public class GameRound {
         if (this.autoScoringEnabled == null) {
             this.autoScoringEnabled = false;
         }
-        if (this.createdAt == null) {
-            this.createdAt = Instant.now();
+        if (this.scoreMultiplier == null || this.scoreMultiplier < 1) {
+            this.scoreMultiplier = 1;
         }
     }
 
@@ -178,7 +196,7 @@ public class GameRound {
     }
 
     public Boolean getAutoScoringEnabled() {
-        return autoScoringEnabled;
+        return Boolean.TRUE.equals(autoScoringEnabled);
     }
 
     public void setAutoScoringEnabled(Boolean autoScoringEnabled) {
@@ -187,6 +205,26 @@ public class GameRound {
 
     public boolean isAutoScoringEnabled() {
         return Boolean.TRUE.equals(this.autoScoringEnabled);
+    }
+
+    public Integer getScoreMultiplier() {
+        return getEffectiveScoreMultiplier();
+    }
+
+    public void setScoreMultiplier(Integer scoreMultiplier) {
+        this.scoreMultiplier = (scoreMultiplier == null || scoreMultiplier < 1) ? 1 : scoreMultiplier;
+    }
+
+    public int getEffectiveScoreMultiplier() {
+        return (scoreMultiplier != null && scoreMultiplier >= 1) ? scoreMultiplier : 1;
+    }
+
+    public String getRules() {
+        return rules;
+    }
+
+    public void setRules(String rules) {
+        this.rules = rules;
     }
 
     public Integer getDurationSeconds() {

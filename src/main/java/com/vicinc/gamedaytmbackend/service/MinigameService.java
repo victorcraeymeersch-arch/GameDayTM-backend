@@ -84,10 +84,11 @@ public class MinigameService {
                     round,
                     new CastVoteRequest(request.targetUserId(), request.submissionId(), request.choiceKey(), request.metadataJson())
             );
-            case "REACTION_SCORE", "REACTION" -> handleReactionScore(player, round, request);
-            case "TRIVIA_DUEL", "TRIVIA_ANSWER", "TRIVIA" -> handleTriviaAnswer(player, round, request);
+            case "REACTION_SCORE", "REACTION_TEST", "REACTION" -> handleReactionScore(player, round, request, resolvedAction);
+            case "TRIVIA_DUEL", "TRIVIA_ANSWER", "TRIVIA" -> handleTriviaAnswer(player, round, request, resolvedAction);
             case "NUMBER_DUEL", "NUMBER_GUESS", "NUMBER" -> handleNumberGuess(player, round, request);
             case "WIKIPEDIA_RACE" -> handleTimedRaceAction(player, round, request);
+            case "DEATH_BY_AI" -> handleDeathByAiAction(player, round, request);
             default -> handleGenericParticipation(player, round, resolvedAction, request);
         };
     }
@@ -164,10 +165,13 @@ public class MinigameService {
         );
     }
 
-    private PlayerActionResponse handleReactionScore(UserAccount player, GameRound round, PlayerActionRequest request) {
-        Integer ms = request.reactionTimeMs() != null
-                ? request.reactionTimeMs()
-                : (request.value() != null ? (int) Math.round(request.value()) : null);
+    private PlayerActionResponse handleReactionScore(
+            UserAccount player,
+            GameRound round,
+            PlayerActionRequest request,
+            String resolvedAction
+    ) {
+        Integer ms = request.resolvedReactionTimeMs();
         if (ms == null || ms < 50 || ms > 60_000) {
             throw ApiException.badRequest("reactionTimeMs moet tussen 50 en 60000 ms liggen");
         }
@@ -190,8 +194,12 @@ public class MinigameService {
 
         List<RoundScoreDto> leaderboard = roundStandingsService.getRoundLeaderboard(round.getId());
         RoundScoreDto myScore = findScoreDtoForUser(leaderboard, player.getId());
+        String responseType = "REACTION_TEST".equalsIgnoreCase(resolvedAction)
+                || "REACTION_TEST".equalsIgnoreCase(round.getBuiltInType())
+                ? "REACTION_TEST"
+                : "REACTION_SCORE";
         return new PlayerActionResponse(
-                "REACTION_SCORE",
+                responseType,
                 "Reactietijd geregistreerd: " + ms + " ms",
                 false,
                 null,
@@ -203,18 +211,25 @@ public class MinigameService {
         );
     }
 
-    private PlayerActionResponse handleTriviaAnswer(UserAccount player, GameRound round, PlayerActionRequest request) {
-        String answer = trimToNull(request.answer() != null ? request.answer() : (request.choiceKey() != null ? request.choiceKey() : request.content()));
+    private PlayerActionResponse handleTriviaAnswer(
+            UserAccount player,
+            GameRound round,
+            PlayerActionRequest request,
+            String resolvedAction
+    ) {
+        String answer = trimToNull(request.answer() != null ? request.answer()
+                : (request.choiceKey() != null ? request.choiceKey() : request.resolvedContent()));
         if (answer == null) {
-            throw ApiException.badRequest("answer is required for TRIVIA_DUEL");
+            throw ApiException.badRequest("answer is required for " + resolvedAction);
         }
 
         RoundSubmission savedSubmission = saveOrUpdateActionSubmission(round, player, answer, request.metadataJson());
         RoundScore score = findOrCreateRoundScore(round, player);
 
         JsonNode config = parseConfig(round.getConfigJson());
-        String correctAnswer = trimToNull(config.path("correctAnswer").asString(null));
-        int pointsPerCorrect = config.path("pointsPerCorrect").asInt(15);
+        String correctAnswer = firstNonBlankText(config, "correctAnswer", "correctOption", "correctChoice", "answer");
+        int basePointsPerCorrect = config.path("pointsPerCorrect").asInt(15);
+        int pointsPerCorrect = basePointsPerCorrect * round.getEffectiveScoreMultiplier();
 
         boolean autoAwarded = false;
         Integer awardedPoints = null;
@@ -259,8 +274,9 @@ public class MinigameService {
 
         List<RoundScoreDto> leaderboard = roundStandingsService.getRoundLeaderboard(round.getId());
         RoundScoreDto myScore = findScoreDtoForUser(leaderboard, player.getId());
+        String responseType = "TRIVIA".equalsIgnoreCase(round.getBuiltInType()) ? "TRIVIA" : "TRIVIA_DUEL";
         return new PlayerActionResponse(
-                "TRIVIA_DUEL",
+                responseType,
                 message,
                 autoAwarded,
                 awardedPoints,
@@ -273,9 +289,7 @@ public class MinigameService {
     }
 
     private PlayerActionResponse handleNumberGuess(UserAccount player, GameRound round, PlayerActionRequest request) {
-        Integer guess = request.number() != null
-                ? request.number()
-                : (request.value() != null ? (int) Math.round(request.value()) : null);
+        Integer guess = request.resolvedNumber();
         if (guess == null) {
             throw ApiException.badRequest("number is required for NUMBER_DUEL");
         }
@@ -285,6 +299,9 @@ public class MinigameService {
 
         JsonNode config = parseConfig(round.getConfigJson());
         JsonNode targetNode = config.get("targetNumber");
+        if (targetNode == null || !targetNode.isNumber()) {
+            targetNode = config.get("secretNumber");
+        }
         if (targetNode != null && targetNode.isNumber()) {
             double target = targetNode.asDouble();
             double distance = Math.abs(guess - target);
@@ -318,10 +335,10 @@ public class MinigameService {
     }
 
     private PlayerActionResponse handleTimedRaceAction(UserAccount player, GameRound round, PlayerActionRequest request) {
-        Double timeSec = request.value() != null
-                ? request.value()
+        Double timeSec = request.resolvedTimeSeconds() != null
+                ? request.resolvedTimeSeconds()
                 : extractNumericFromMetadata(request.metadataJson(), "timeSeconds");
-        String content = trimToNull(request.content());
+        String content = trimToNull(request.resolvedContent());
         if (content == null && timeSec != null) {
             content = String.format(Locale.US, "%.2fs", timeSec);
         }
@@ -351,13 +368,40 @@ public class MinigameService {
         );
     }
 
+    private PlayerActionResponse handleDeathByAiAction(UserAccount player, GameRound round, PlayerActionRequest request) {
+        String content = trimToNull(request.resolvedContent());
+        if (content == null) {
+            throw ApiException.badRequest("Inhoud (content/answer) is verplicht voor DEATH_BY_AI");
+        }
+        RoundSubmission saved = saveOrUpdateActionSubmission(round, player, content, request.metadataJson());
+        RoundScore score = findOrCreateRoundScore(round, player);
+        if ("PENDING".equalsIgnoreCase(score.getStatus())) {
+            score.setStatus("PARTICIPATED");
+            score.setMetricLabel("Ingezonden");
+        }
+        roundScoreRepository.save(score);
+
+        List<RoundScoreDto> leaderboard = roundStandingsService.getRoundLeaderboard(round.getId());
+        return new PlayerActionResponse(
+                "DEATH_BY_AI",
+                "Overlevingsplan opgeslagen!",
+                false,
+                null,
+                findScoreDtoForUser(leaderboard, player.getId()),
+                null,
+                DtoMapper.toSubmission(saved),
+                leaderboard,
+                List.of()
+        );
+    }
+
     private PlayerActionResponse handleGenericParticipation(
             UserAccount player,
             GameRound round,
             String actionType,
             PlayerActionRequest request
     ) {
-        String content = trimToNull(request.content());
+        String content = trimToNull(request.resolvedContent());
         RoundSubmissionDto submissionDto = null;
         if (content != null) {
             submissionDto = DtoMapper.toSubmission(saveOrUpdateActionSubmission(round, player, content, request.metadataJson()));
@@ -496,7 +540,7 @@ public class MinigameService {
         if (votes.isEmpty()) {
             return;
         }
-        int pointsPerVote = config.path("pointsPerVote").asInt(5);
+        int pointsPerVote = config.path("pointsPerVote").asInt(5) * round.getEffectiveScoreMultiplier();
         Map<UUID, UserAccount> targetUserById = new HashMap<>();
         Map<UUID, Long> votesByTargetUser = new HashMap<>();
         for (RoundVote v : votes) {
@@ -552,11 +596,12 @@ public class MinigameService {
                 .toList();
 
         List<Integer> scale = extractPointsScale(config);
+        int multiplier = round.getEffectiveScoreMultiplier();
         List<RoundScore> toSave = new ArrayList<>(ranked.size());
         for (int i = 0; i < ranked.size(); i++) {
             RoundScore rs = ranked.get(i);
-            int pts = i < scale.size() ? scale.get(i) : 0;
-            rs.setSuggestedPoints(pts);
+            int basePts = i < scale.size() ? scale.get(i) : 0;
+            rs.setSuggestedPoints(basePts * multiplier);
             if (!"OVERRIDDEN".equalsIgnoreCase(rs.getStatus()) && !"CONFIRMED".equalsIgnoreCase(rs.getStatus())) {
                 rs.setStatus("SUGGESTED");
             }
@@ -690,5 +735,21 @@ public class MinigameService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String firstNonBlankText(JsonNode node, String... fieldNames) {
+        if (node == null || fieldNames == null) {
+            return null;
+        }
+        for (String name : fieldNames) {
+            JsonNode child = node.get(name);
+            if (child != null && !child.isNull()) {
+                String value = trimToNull(child.asString(null));
+                if (value != null) {
+                    return value;
+                }
+            }
+        }
+        return null;
     }
 }

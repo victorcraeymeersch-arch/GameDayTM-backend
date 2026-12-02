@@ -19,10 +19,17 @@ public final class RoundConfigSanitizer {
     private static final Set<String> SECRET_KEYS_LOWER = Set.of(
             "correctanswer",
             "correctoption",
+            "correctchoice",
+            "correctchoicekey",
+            "correctindex",
             "answer",
+            "answerkey",
             "targetnumber",
             "secretnumber",
+            "secretword",
+            "secret",
             "solution",
+            "winningoption",
             "hostsecret"
     );
 
@@ -38,6 +45,9 @@ public final class RoundConfigSanitizer {
         }
         try {
             JsonNode root = MAPPER.readTree(configJson);
+            if (root == null) {
+                return configJson;
+            }
             JsonNode sanitized = stripSecrets(root.deepCopy());
             return MAPPER.writeValueAsString(sanitized);
         } catch (Exception ex) {

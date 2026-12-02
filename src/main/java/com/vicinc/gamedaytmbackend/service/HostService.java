@@ -57,7 +57,9 @@ public class HostService {
     private static final Set<String> AUTO_SCORABLE_MODES = Set.of(
             BuiltInRoundType.HOT_TAKE_VOTE.name(),
             BuiltInRoundType.TRIVIA_DUEL.name(),
+            BuiltInRoundType.TRIVIA.name(),
             BuiltInRoundType.REACTION_SCORE.name(),
+            BuiltInRoundType.REACTION_TEST.name(),
             BuiltInRoundType.NUMBER_DUEL.name()
     );
 
@@ -339,6 +341,7 @@ public class HostService {
         round.setExternalUrl(validateSafeUrl(request.resolvedUrl()));
         round.setBuiltInType(request.resolvedBuiltInType());
         round.setScenarioPrompt(trimToNull(request.scenarioPrompt()));
+        round.setRules(trimToNull(request.rules()));
         round.setConfigJson(trimToNull(request.configJson()));
         round.setStatus(request.status());
         round.setSortOrder(request.sortOrder() != null ? request.sortOrder() : 0);
@@ -347,6 +350,7 @@ public class HostService {
                 ? request.autoScoringEnabled()
                 : AUTO_SCORABLE_MODES.contains(round.getBuiltInType());
         round.setAutoScoringEnabled(autoScoring);
+        round.setScoreMultiplier(validateMultiplier(request.scoreMultiplier()));
 
         if (request.durationSeconds() != null && request.durationSeconds() > 0) {
             round.setDurationSeconds(request.durationSeconds());
@@ -402,6 +406,9 @@ public class HostService {
         if (request.scenarioPrompt() != null) {
             round.setScenarioPrompt(trimToNull(request.scenarioPrompt()));
         }
+        if (request.rules() != null) {
+            round.setRules(trimToNull(request.rules()));
+        }
         if (request.configJson() != null) {
             round.setConfigJson(trimToNull(request.configJson()));
         }
@@ -410,6 +417,9 @@ public class HostService {
         }
         if (request.autoScoringEnabled() != null) {
             round.setAutoScoringEnabled(request.autoScoringEnabled());
+        }
+        if (request.scoreMultiplier() != null) {
+            round.setScoreMultiplier(validateMultiplier(request.scoreMultiplier()));
         }
         if (request.durationSeconds() != null) {
             if (request.durationSeconds() <= 0) {
@@ -484,6 +494,11 @@ public class HostService {
                 DtoMapper.toGameRound(round, true),
                 snapshot.roundLeaderboard(),
                 snapshot.participants(),
+                snapshot.submittedUserIds(),
+                snapshot.votedUserIds(),
+                snapshot.completedUserIds(),
+                snapshot.participatedCount(),
+                snapshot.totalPlayers(),
                 submissions,
                 votes,
                 snapshot.voteSummary(),
@@ -521,11 +536,14 @@ public class HostService {
         UserAccount user = userAccountRepository.findById(request.userId())
                 .orElseThrow(() -> ApiException.notFound("User not found: " + request.userId()));
 
+        int points = Boolean.TRUE.equals(request.applyMultiplier())
+                ? request.points() * round.getEffectiveScoreMultiplier()
+                : request.points();
         boolean override = request.overrideSuggested() == null || request.overrideSuggested();
         RoundScore updated = minigameService.applyConfirmedRoundPoints(
                 round,
                 user,
-                request.points(),
+                points,
                 override,
                 override ? "OVERRIDDEN" : "CONFIRMED",
                 request.note(),
@@ -547,6 +565,7 @@ public class HostService {
     public List<RoundScoreDto> bulkRoundScores(UUID roundId, BulkRoundScoresRequest request) {
         GameRound round = gameRoundRepository.findById(roundId)
                 .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
+        int multiplier = Boolean.TRUE.equals(request.applyMultiplier()) ? round.getEffectiveScoreMultiplier() : 1;
         for (BulkRoundScoresRequest.ScoreEntry entry : request.scores()) {
             UserAccount user = userAccountRepository.findById(entry.userId())
                     .orElseThrow(() -> ApiException.notFound("User not found: " + entry.userId()));
@@ -554,7 +573,7 @@ public class HostService {
             minigameService.applyConfirmedRoundPoints(
                     round,
                     user,
-                    entry.points(),
+                    entry.points() * multiplier,
                     true,
                     "CONFIRMED",
                     note,
@@ -610,11 +629,12 @@ public class HostService {
         original.setUndone(true);
         activityLogRepository.save(original);
 
+        String originalLabel = original.getTitle() != null ? original.getTitle() : original.getActionType();
         ActivityLog compensating = activityLogService.logEvent(
                 savedUser.getId(),
                 savedUser.getDisplayName(),
                 ActivityActionType.UNDO_ACTION.name(),
-                "Ongedaan gemaakt: " + original.getTitle(),
+                "Ongedaan gemaakt: " + originalLabel,
                 "Host maakte eerdere wijziging ongedaan (" + pointsToReverse + " pts)",
                 pointsToReverse,
                 monopolyToReverse,
@@ -729,6 +749,16 @@ public class HostService {
             return trimmed;
         }
         throw ApiException.badRequest("Ongeldige URL: alleen http(s):// of relatieve paden zijn toegestaan");
+    }
+
+    private static int validateMultiplier(Integer value) {
+        if (value == null) {
+            return 1;
+        }
+        if (value < 1 || value > 10) {
+            throw ApiException.badRequest("scoreMultiplier moet tussen 1 en 10 liggen");
+        }
+        return value;
     }
 
     private static String trimToNull(String value) {

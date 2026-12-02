@@ -13,18 +13,20 @@ public interface RoundVoteRepository extends JpaRepository<RoundVote, UUID> {
 
     @Query("""
             select v from RoundVote v
+            join fetch v.round round
             join fetch v.voter voter
             left join fetch v.targetUser target
-            where v.round.id = :roundId
+            where round.id = :roundId
             order by v.createdAt asc
             """)
     List<RoundVote> findAllByRoundIdWithUsers(@Param("roundId") UUID roundId);
 
     @Query("""
             select v from RoundVote v
+            join fetch v.round round
             join fetch v.voter voter
             left join fetch v.targetUser target
-            where v.round.id = :roundId and voter.id = :voterId
+            where round.id = :roundId and voter.id = :voterId
             """)
     Optional<RoundVote> findByRoundIdAndVoterId(@Param("roundId") UUID roundId, @Param("voterId") UUID voterId);
 

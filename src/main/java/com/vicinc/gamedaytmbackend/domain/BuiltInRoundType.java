@@ -7,6 +7,9 @@ public enum BuiltInRoundType {
     WIKIPEDIA_RACE,
     HOT_TAKE_VOTE,
     TRIVIA_DUEL,
+    TRIVIA,
     REACTION_SCORE,
-    NUMBER_DUEL
+    REACTION_TEST,
+    NUMBER_DUEL,
+    CUSTOM
 }

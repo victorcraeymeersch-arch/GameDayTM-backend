@@ -61,6 +61,9 @@ public class PublicService {
         List<VoteOptionSummaryDto> activeRoundVoteSummary = activeSnapshot != null
                 ? activeSnapshot.voteSummary()
                 : List.of();
+        List<UUID> submittedUserIds = activeSnapshot != null ? activeSnapshot.submittedUserIds() : List.of();
+        List<UUID> votedUserIds = activeSnapshot != null ? activeSnapshot.votedUserIds() : List.of();
+        List<UUID> completedUserIds = activeSnapshot != null ? activeSnapshot.completedUserIds() : List.of();
 
         List<LeaderboardEntryDto> leaderboard = buildLeaderboardWithRound(players, activeRoundStandings);
         List<GameRoundDto> rounds = roundEntities.stream()
@@ -75,8 +78,19 @@ public class PublicService {
                 rounds,
                 recentActivity,
                 activeRoundStandings,
-                activeRoundVoteSummary
+                activeRoundVoteSummary,
+                submittedUserIds,
+                votedUserIds,
+                completedUserIds
         );
+    }
+
+    @Transactional(readOnly = true)
+    public PublicRoundLiveResponse getGameView(UUID roundId) {
+        if (roundId != null) {
+            return getRoundLive(roundId);
+        }
+        return getActiveRoundLive();
     }
 
     @Transactional(readOnly = true)
@@ -92,7 +106,31 @@ public class PublicService {
                 .findByStatusOrderBySortOrderAscCreatedAtAsc(RoundStatus.ACTIVE.name())
                 .stream()
                 .findFirst()
-                .orElseThrow(() -> ApiException.notFound("No active round right now"));
+                .orElse(null);
+        if (active == null) {
+            List<UserAccount> players = userAccountRepository.findLeaderboard(Role.PLAYER);
+            List<LeaderboardEntryDto> leaderboard = buildLeaderboardWithRound(players, List.of());
+            return new PublicRoundLiveResponse(
+                    false,
+                    "NO_ACTIVE_ROUND",
+                    "Er is momenteel geen actieve ronde",
+                    null,
+                    null,
+                    List.of(),
+                    leaderboard,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    0,
+                    players.size(),
+                    List.of(),
+                    List.of(),
+                    0L,
+                    activityLogService.getStreamHighlights(),
+                    Instant.now()
+            );
+        }
         return toPublicRoundLive(active);
     }
 
@@ -111,13 +149,14 @@ public class PublicService {
 
         List<RoundScoreDto> activeStandings = snapshot != null ? snapshot.roundLeaderboard() : List.of();
         List<VoteOptionSummaryDto> activeVoteSummary = snapshot != null ? snapshot.voteSummary() : List.of();
+        List<UUID> submittedUserIds = snapshot != null ? snapshot.submittedUserIds() : List.of();
+        List<UUID> votedUserIds = snapshot != null ? snapshot.votedUserIds() : List.of();
+        List<UUID> completedUserIds = snapshot != null ? snapshot.completedUserIds() : List.of();
         List<LeaderboardEntryDto> topLeaderboard = buildLeaderboardWithRound(players, activeStandings);
         GameRoundDto activeRound = activeRoundEntity != null ? DtoMapper.toGameRound(activeRoundEntity, false) : null;
         List<ActivityLogDto> highlights = activityLogService.getStreamHighlights();
 
-        int participantCount = snapshot == null ? 0 : (int) snapshot.participants().stream()
-                .filter(p -> p.hasSubmitted() || p.hasVoted() || (p.roundPoints() != null && p.roundPoints() != 0) || p.suggestedPoints() != null)
-                .count();
+        int participantCount = snapshot != null ? snapshot.participatedCount() : 0;
         long totalVotes = snapshot != null ? snapshot.votes().size() : 0L;
 
         return new PublicStreamResponse(
@@ -125,6 +164,9 @@ public class PublicService {
                 activeRound,
                 activeStandings,
                 activeVoteSummary,
+                submittedUserIds,
+                votedUserIds,
+                completedUserIds,
                 highlights,
                 players.size(),
                 participantCount,
@@ -134,14 +176,28 @@ public class PublicService {
     }
 
     private PublicRoundLiveResponse toPublicRoundLive(GameRound round) {
-        RoundStandingsService.RoundLiveSnapshot snapshot = roundStandingsService.buildRoundSnapshot(round);
+        List<UserAccount> players = userAccountRepository.findLeaderboard(Role.PLAYER);
+        RoundStandingsService.RoundLiveSnapshot snapshot = roundStandingsService.buildRoundSnapshot(round, players);
         List<RoundSubmissionDto> submissions = snapshot.submissions().stream()
                 .map(DtoMapper::toSubmission)
                 .toList();
+        GameRoundDto roundDto = DtoMapper.toGameRound(round, false);
+        List<LeaderboardEntryDto> leaderboard = buildLeaderboardWithRound(players, snapshot.roundLeaderboard());
+        boolean isActive = RoundStatus.ACTIVE.name().equalsIgnoreCase(roundDto.status());
         return new PublicRoundLiveResponse(
-                DtoMapper.toGameRound(round, false),
+                isActive,
+                roundDto.status(),
+                roundDto.title(),
+                roundDto,
+                roundDto,
                 snapshot.roundLeaderboard(),
+                leaderboard,
                 snapshot.participants(),
+                snapshot.submittedUserIds(),
+                snapshot.votedUserIds(),
+                snapshot.completedUserIds(),
+                snapshot.participatedCount(),
+                snapshot.totalPlayers(),
                 submissions,
                 snapshot.voteSummary(),
                 snapshot.votes().size(),

@@ -5,6 +5,7 @@ import java.util.UUID;
 public record LeaderboardEntryDto(
         int rank,
         UUID id,
+        UUID userId,
         String username,
         String displayName,
         String avatarColor,

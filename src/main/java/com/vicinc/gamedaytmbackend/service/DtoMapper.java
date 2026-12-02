@@ -71,6 +71,7 @@ public final class DtoMapper {
         return new LeaderboardEntryDto(
                 rank,
                 user.getId(),
+                user.getId(),
                 user.getUsername(),
                 user.getDisplayName(),
                 user.getAvatarColor(),
@@ -103,10 +104,12 @@ public final class DtoMapper {
                 builtInType,
                 builtInType,
                 round.getScenarioPrompt(),
+                round.getRules(),
                 sanitizedConfig,
                 status,
                 safeInt(round.getSortOrder(), 0),
                 round.getAutoScoringEnabled() != null ? round.getAutoScoringEnabled() : Boolean.FALSE,
+                round.getEffectiveScoreMultiplier(),
                 round.getDurationSeconds(),
                 round.getStartedAt(),
                 round.getEndsAt(),
@@ -116,17 +119,25 @@ public final class DtoMapper {
     }
 
     public static ActivityLogDto toActivityLog(ActivityLog log) {
+        String actionType = nonBlankOrDefault(log.getActionType(), "GENERAL");
+        String title = log.getTitle();
+        boolean isSabotage = "SABOTAGE_USED".equalsIgnoreCase(actionType)
+                || (title != null && title.toUpperCase().startsWith("SABOTAGE:"));
+        boolean isPowerup = "POWERUP_USED".equalsIgnoreCase(actionType)
+                || (title != null && title.toUpperCase().startsWith("POWERUP:"));
         return new ActivityLogDto(
                 log.getId(),
                 log.getTargetUserId(),
                 log.getTargetDisplayName(),
-                nonBlankOrDefault(log.getActionType(), "GENERAL"),
-                log.getTitle(),
+                actionType,
+                title,
                 log.getDetail(),
                 safeInt(log.getPointsDelta(), 0),
                 safeInt(log.getMonopolyDelta(), 0),
                 log.getMetadataJson(),
-                log.getUndone() != null ? log.getUndone() : Boolean.FALSE,
+                Boolean.TRUE.equals(log.getUndone()),
+                isPowerup,
+                isSabotage,
                 log.getCreatedAt()
         );
     }

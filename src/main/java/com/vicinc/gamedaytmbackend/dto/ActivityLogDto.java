@@ -14,6 +14,8 @@ public record ActivityLogDto(
         Integer monopolyDelta,
         String metadataJson,
         Boolean undone,
+        boolean isPowerup,
+        boolean isSabotage,
         Instant createdAt
 ) {
 }

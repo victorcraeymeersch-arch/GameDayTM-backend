@@ -42,7 +42,7 @@ public class ActivityLog {
     @Column(name = "metadata_json", columnDefinition = "TEXT")
     private String metadataJson;
 
-    @Column(nullable = false)
+    @Column(name = "undone")
     private Boolean undone = false;
 
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -53,6 +53,18 @@ public class ActivityLog {
 
     @PrePersist
     protected void onCreate() {
+        applyDefaults();
+        if (this.createdAt == null) {
+            this.createdAt = Instant.now();
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        applyDefaults();
+    }
+
+    private void applyDefaults() {
         if (this.actionType == null || this.actionType.isBlank()) {
             this.actionType = ActivityActionType.GENERAL.name();
         }
@@ -64,9 +76,6 @@ public class ActivityLog {
         }
         if (this.undone == null) {
             this.undone = false;
-        }
-        if (this.createdAt == null) {
-            this.createdAt = Instant.now();
         }
     }
 

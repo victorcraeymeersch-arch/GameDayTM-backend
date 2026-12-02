@@ -226,7 +226,8 @@ public class ActivityLogService {
         log.setTargetUserId(targetUserId);
         log.setTargetDisplayName(targetDisplayName);
         log.setActionType(actionType);
-        log.setTitle(title.trim());
+        String resolvedTitle = trimToNull(title);
+        log.setTitle(resolvedTitle != null ? resolvedTitle : log.getActionType());
         log.setDetail(trimToNull(detail));
         log.setPointsDelta(pointsDelta != null ? pointsDelta : 0);
         log.setMonopolyDelta(monopolyDelta != null ? monopolyDelta : 0);

@@ -10,6 +10,7 @@ public record RoundParticipantDto(
         String badge,
         boolean hasSubmitted,
         boolean hasVoted,
+        boolean hasParticipated,
         Integer roundPoints,
         Integer suggestedPoints,
         String metricLabel,
