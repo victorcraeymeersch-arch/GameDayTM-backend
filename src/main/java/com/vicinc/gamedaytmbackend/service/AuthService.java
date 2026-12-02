@@ -83,6 +83,7 @@ public class AuthService {
                 user.getDisplayName(),
                 user.getEmail(),
                 user.getPlayerNumber(),
+                user.getScore() != null ? user.getScore() : 0,
                 user.getActivationTokenExpiresAt(),
                 expired ? "Activatielink is verlopen; vraag de Host om een nieuwe link." : "Geldige activatielink"
         );
@@ -127,6 +128,16 @@ public class AuthService {
             user.setBio(request.bio().trim());
         }
 
+        int existingScore = user.getScore() != null ? user.getScore() : 0;
+        Integer requestedScore = request.resolvedStartingScore();
+        int addedOnActivation = 0;
+        if (existingScore == 0 && requestedScore != null && requestedScore != 0) {
+            user.setScore(requestedScore);
+            addedOnActivation = requestedScore;
+        } else if (user.getScore() == null) {
+            user.setScore(0);
+        }
+
         Instant now = Instant.now();
         user.setPendingActivation(false);
         user.setIsActive(true);
@@ -137,14 +148,17 @@ public class AuthService {
         user.setActivationTokenExpiresAt(null);
 
         UserAccount saved = userAccountRepository.save(user);
+        int finalScore = saved.getScore() != null ? saved.getScore() : 0;
+        String detail = "@" + saved.getUsername() + " heeft de uitnodiging geaccepteerd en is toegetreden tot GameDay™!"
+                + (finalScore != 0 ? " (Startscore: " + finalScore + " pts)" : "");
 
         activityLogService.logEvent(
                 saved.getId(),
                 saved.getDisplayName(),
                 ActivityActionType.PLAYER_ACTIVATED.name(),
                 "Speler geactiveerd: " + saved.getDisplayName(),
-                "@" + saved.getUsername() + " heeft de uitnodiging geaccepteerd en is toegetreden tot GameDay™!",
-                0,
+                detail,
+                addedOnActivation,
                 0,
                 null
         );

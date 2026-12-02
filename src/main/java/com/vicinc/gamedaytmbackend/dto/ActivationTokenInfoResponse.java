@@ -9,6 +9,7 @@ public record ActivationTokenInfoResponse(
         String displayName,
         String email,
         Integer playerNumber,
+        Integer score,
         Instant expiresAt,
         String message
 ) {

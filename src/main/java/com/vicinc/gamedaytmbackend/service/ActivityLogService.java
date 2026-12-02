@@ -9,6 +9,7 @@ import com.vicinc.gamedaytmbackend.repository.ActivityLogRepository;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +29,15 @@ public class ActivityLogService {
     @Transactional(readOnly = true)
     public List<ActivityLogDto> getRecentActivity() {
         return activityLogRepository.findTop30ByOrderByCreatedAtDesc()
+                .stream()
+                .map(DtoMapper::toActivityLog)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ActivityLogDto> getHostActivities(Integer limit) {
+        int resolvedLimit = (limit == null || limit <= 0) ? 30 : Math.min(limit, 200);
+        return activityLogRepository.findByOrderByCreatedAtDesc(PageRequest.of(0, resolvedLimit))
                 .stream()
                 .map(DtoMapper::toActivityLog)
                 .toList();
@@ -125,21 +135,33 @@ public class ActivityLogService {
             String reason,
             String metadataJson
     ) {
+        String normalizedStatus = newStatus != null ? newStatus.trim().toUpperCase(Locale.ROOT) : null;
         String detail;
         if (reason != null && !reason.isBlank()) {
             detail = reason.trim();
-        } else if (newStatus != null && !newStatus.isBlank()) {
-            detail = "Geheime opdracht status: " + newStatus.trim().toUpperCase(Locale.ROOT)
+        } else if (normalizedStatus != null && !normalizedStatus.isBlank()) {
+            detail = "Geheime opdracht status: " + normalizedStatus
                     + (bonusPoints != 0 ? " (" + formatSigned(bonusPoints) + " pts)" : "");
         } else {
             detail = "Geheime opdracht bijgewerkt door de Host";
+        }
+
+        String title;
+        if ("COMPLETED".equals(normalizedStatus)) {
+            title = "Geheime opdracht gehaald"
+                    + (bonusPoints != 0 ? " (" + formatSigned(bonusPoints) + " pts)" : "")
+                    + " — " + user.getDisplayName();
+        } else {
+            title = "Geheime opdracht"
+                    + (bonusPoints != 0 ? " (" + formatSigned(bonusPoints) + " pts)" : "")
+                    + " — " + user.getDisplayName();
         }
 
         return logEvent(
                 user.getId(),
                 user.getDisplayName(),
                 ActivityActionType.SECRET_MISSION_UPDATED.name(),
-                "Geheime opdracht — " + user.getDisplayName(),
+                title,
                 detail,
                 bonusPoints,
                 0,

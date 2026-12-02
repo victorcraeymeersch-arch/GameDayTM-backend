@@ -11,6 +11,7 @@ import com.vicinc.gamedaytmbackend.domain.Role;
 import com.vicinc.gamedaytmbackend.domain.RoundScore;
 import com.vicinc.gamedaytmbackend.domain.RoundStatus;
 import com.vicinc.gamedaytmbackend.domain.RoundSubmission;
+import com.vicinc.gamedaytmbackend.domain.SecretMissionStatus;
 import com.vicinc.gamedaytmbackend.domain.UserAccount;
 import com.vicinc.gamedaytmbackend.dto.ActivityLogDto;
 import com.vicinc.gamedaytmbackend.dto.AdjustMonopolyRequest;
@@ -30,6 +31,7 @@ import com.vicinc.gamedaytmbackend.dto.InvitePlayerResponse;
 import com.vicinc.gamedaytmbackend.dto.NameChangeRequestDto;
 import com.vicinc.gamedaytmbackend.dto.PastGameSummaryDto;
 import com.vicinc.gamedaytmbackend.dto.ReviewNameChangeRequest;
+import com.vicinc.gamedaytmbackend.dto.RoundPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.dto.RoundTimerRequest;
@@ -172,7 +174,8 @@ public class HostService {
         user.setBadge(trimToNull(request.badge()));
         user.setAge(request.age());
         user.setBio(trimToNull(request.bio()));
-        user.setScore(request.score() != null ? request.score() : 0);
+        int startingScore = request.resolvedStartingScore() != null ? request.resolvedStartingScore() : 0;
+        user.setScore(startingScore);
         user.setMonopolyCash(request.monopolyCash() != null
                 ? request.monopolyCash()
                 : appProperties.getSeed().getDefaultMonopolyCash());
@@ -188,7 +191,16 @@ public class HostService {
             user.setIsActive(true);
             user.setAcceptedTerms(true);
             user.setAcceptedTermsAt(Instant.now());
-            return DtoMapper.toHostUser(userAccountRepository.save(user));
+            UserAccount savedDirect = userAccountRepository.save(user);
+            if (startingScore != 0) {
+                activityLogService.logPointsChange(
+                        savedDirect,
+                        startingScore,
+                        "Startscore bij aanmaken van speler",
+                        null
+                );
+            }
+            return DtoMapper.toHostUser(savedDirect);
         }
 
         // Pending activation invite flow
@@ -203,13 +215,16 @@ public class HostService {
         UserAccount saved = userAccountRepository.save(user);
         String activationUrl = buildActivationUrl(token);
         emailService.sendActivationInvite(saved.getEmail(), saved.getDisplayName(), saved.getUsername(), activationUrl);
+        String createInviteDetail = startingScore != 0
+                ? "@" + saved.getUsername() + " wacht op activatie (startscore: " + startingScore + " pts)"
+                : "@" + saved.getUsername() + " wacht op activatie";
         activityLogService.logEvent(
                 saved.getId(),
                 saved.getDisplayName(),
                 ActivityActionType.PLAYER_INVITED.name(),
                 "Speler uitgenodigd — " + saved.getDisplayName(),
-                "@" + saved.getUsername() + " wacht op activatie",
-                0,
+                createInviteDetail,
+                startingScore,
                 0,
                 null
         );
@@ -225,6 +240,7 @@ public class HostService {
 
         String token = generateActivationToken();
         Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
+        int startingScore = request.resolvedStartingScore() != null ? request.resolvedStartingScore() : 0;
 
         UserAccount user = new UserAccount();
         user.setPlayerNumber(nextPlayerNumber(Role.PLAYER));
@@ -235,7 +251,7 @@ public class HostService {
         user.setRole(Role.PLAYER);
         user.setAvatarColor(trimToNull(request.avatarColor()));
         user.setBadge(trimToNull(request.badge()));
-        user.setScore(0);
+        user.setScore(startingScore);
         user.setMonopolyCash(request.monopolyCash() != null
                 ? request.monopolyCash()
                 : appProperties.getSeed().getDefaultMonopolyCash());
@@ -257,13 +273,16 @@ public class HostService {
                 activationUrl
         );
 
+        String inviteDetail = startingScore != 0
+                ? "Uitnodiging aangemaakt voor @" + saved.getUsername() + " (startscore: " + startingScore + " pts)"
+                : "Uitnodiging aangemaakt voor @" + saved.getUsername();
         activityLogService.logEvent(
                 saved.getId(),
                 saved.getDisplayName(),
                 ActivityActionType.PLAYER_INVITED.name(),
                 "Speler uitgenodigd — " + saved.getDisplayName(),
-                "Uitnodiging aangemaakt voor @" + saved.getUsername(),
-                0,
+                inviteDetail,
+                startingScore,
                 0,
                 null
         );
@@ -345,7 +364,7 @@ public class HostService {
 
     @Transactional(readOnly = true)
     public List<NameChangeRequestDto> listNameChangeRequests(String status) {
-        List<NameChangeRequest> requests = (status == null || status.isBlank())
+        List<NameChangeRequest> requests = (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status.trim()))
                 ? nameChangeRequestRepository.findAllWithUserOrdered()
                 : nameChangeRequestRepository.findByStatusWithUser(status.trim());
         return requests.stream().map(DtoMapper::toNameChangeRequest).toList();
@@ -471,11 +490,12 @@ public class HostService {
         if (request.secretMission() != null) {
             user.setSecretMission(trimToNull(request.secretMission()));
         }
-        if (request.secretMissionStatus() != null && !request.secretMissionStatus().isBlank()) {
-            user.setSecretMissionStatus(request.secretMissionStatus());
+        String resolvedStatus = request.resolvedStatus();
+        if (resolvedStatus != null) {
+            user.setSecretMissionStatus(resolvedStatus);
         }
 
-        int bonusPoints = safeInt(request.bonusPoints());
+        int bonusPoints = safeInt(request.resolvedBonusPoints());
         if (bonusPoints != 0) {
             user.setScore(safeInt(user.getScore()) + bonusPoints);
         }
@@ -489,6 +509,43 @@ public class HostService {
                 request.metadataJson()
         );
         return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
+    }
+
+    @Transactional
+    public HostMutationResponse completeSecretMission(UUID userId, UpdateSecretMissionRequest request) {
+        UserAccount user = userAccountRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found: " + userId));
+
+        if (request != null && request.secretMission() != null) {
+            user.setSecretMission(trimToNull(request.secretMission()));
+        }
+        user.setSecretMissionStatus(SecretMissionStatus.COMPLETED);
+
+        int bonusPoints = (request != null && request.resolvedBonusPoints() != null)
+                ? request.resolvedBonusPoints()
+                : 10;
+        if (bonusPoints != 0) {
+            user.setScore(safeInt(user.getScore()) + bonusPoints);
+        }
+
+        String reason = request != null && request.reason() != null && !request.reason().isBlank()
+                ? request.reason().trim()
+                : "Geheime opdracht gehaald (" + (bonusPoints >= 0 ? "+" + bonusPoints : bonusPoints) + " pts)";
+
+        UserAccount savedUser = userAccountRepository.save(user);
+        ActivityLog savedLog = activityLogService.logSecretMissionUpdated(
+                savedUser,
+                SecretMissionStatus.COMPLETED.name(),
+                bonusPoints,
+                reason,
+                request != null ? request.metadataJson() : null
+        );
+        return new HostMutationResponse(DtoMapper.toHostUser(savedUser), DtoMapper.toActivityLog(savedLog));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ActivityLogDto> listActivities(Integer limit) {
+        return activityLogService.getHostActivities(limit);
     }
 
     @Transactional
@@ -1031,6 +1088,65 @@ public class HostService {
                     null
             );
         }
+        return roundStandingsService.getRoundLeaderboard(roundId);
+    }
+
+    @Transactional
+    public List<RoundScoreDto> awardRoundPoints(UUID roundId, RoundPointsRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required");
+        }
+        if (request.scores() != null && !request.scores().isEmpty()) {
+            return bulkRoundScores(roundId, new BulkRoundScoresRequest(
+                    request.scores(),
+                    request.resolvedNote(),
+                    request.applyMultiplier()
+            ));
+        }
+
+        UUID targetUserId = request.resolvedUserId();
+        if (targetUserId == null) {
+            throw ApiException.badRequest("userId (of playerId) of scores is verplicht");
+        }
+        if (request.points() == null && request.resolvedDelta() == null) {
+            throw ApiException.badRequest("Geef points of delta/pointsDelta mee");
+        }
+
+        GameRound round = gameRoundRepository.findById(roundId)
+                .orElseThrow(() -> ApiException.notFound("Round not found: " + roundId));
+        UserAccount user = userAccountRepository.findById(targetUserId)
+                .orElseThrow(() -> ApiException.notFound("User not found: " + targetUserId));
+
+        int multiplier = Boolean.TRUE.equals(request.applyMultiplier()) ? round.getEffectiveScoreMultiplier() : 1;
+        int targetPoints;
+        if (request.points() != null) {
+            targetPoints = request.points() * multiplier;
+        } else {
+            int existingRoundPoints = roundScoreRepository.findByRoundIdAndUserIdWithUser(roundId, targetUserId)
+                    .map(rs -> safeInt(rs.getPoints()))
+                    .orElse(0);
+            targetPoints = existingRoundPoints + (request.resolvedDelta() * multiplier);
+        }
+
+        boolean override = request.overrideSuggested() == null || request.overrideSuggested();
+        RoundScore updated = minigameService.applyConfirmedRoundPoints(
+                round,
+                user,
+                targetPoints,
+                override,
+                override ? "OVERRIDDEN" : "CONFIRMED",
+                request.resolvedNote(),
+                ActivityActionType.ROUND_SCORED.name(),
+                request.metadataJson()
+        );
+        if (request.rawMetric() != null) {
+            updated.setRawMetric(request.rawMetric());
+        }
+        if (request.metricLabel() != null) {
+            updated.setMetricLabel(trimToNull(request.metricLabel()));
+        }
+        roundScoreRepository.save(updated);
+
         return roundStandingsService.getRoundLeaderboard(roundId);
     }
 

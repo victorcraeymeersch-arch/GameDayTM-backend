@@ -46,7 +46,7 @@ public interface RoundScoreRepository extends JpaRepository<RoundScore, UUID> {
             """)
     List<RoundScore> findAllByRoundIdsWithUser(@Param("roundIds") List<UUID> roundIds);
 
-    @Query("select rs.user.id, count(distinct rs.round.id) from RoundScore rs group by rs.user.id")
+    @Query("select rs.user.id, count(distinct rs.round.id) from RoundScore rs where upper(rs.round.status) in ('ACTIVE', 'FINISHED') group by rs.user.id")
     List<Object[]> countPlayedRoundsPerUser();
 
     @Modifying

@@ -22,6 +22,7 @@ import com.vicinc.gamedaytmbackend.dto.NameChangeRequestDto;
 import com.vicinc.gamedaytmbackend.dto.PastGameSummaryDto;
 import com.vicinc.gamedaytmbackend.dto.PastStreamDto;
 import com.vicinc.gamedaytmbackend.dto.ReviewNameChangeRequest;
+import com.vicinc.gamedaytmbackend.dto.RoundPointsRequest;
 import com.vicinc.gamedaytmbackend.dto.RoundScoreDto;
 import com.vicinc.gamedaytmbackend.dto.RoundSubmissionDto;
 import com.vicinc.gamedaytmbackend.dto.RoundTimerRequest;
@@ -115,14 +116,17 @@ public class HostController {
         return hostService.updatePlayerSettingsByHost(userId, request);
     }
 
-    @GetMapping("/name-change-requests")
+    @GetMapping({"/name-change-requests", "/name-requests"})
     public List<NameChangeRequestDto> listNameChangeRequests(
             @RequestParam(value = "status", required = false) String status
     ) {
         return hostService.listNameChangeRequests(status);
     }
 
-    @PostMapping("/name-change-requests/{requestId}/approve")
+    @RequestMapping(
+            value = {"/name-change-requests/{requestId}/approve", "/name-requests/{requestId}/approve"},
+            method = {RequestMethod.POST, RequestMethod.PATCH}
+    )
     public NameChangeRequestDto approveNameChangeRequest(
             @PathVariable UUID requestId,
             @RequestBody(required = false) ReviewNameChangeRequest request
@@ -130,7 +134,10 @@ public class HostController {
         return hostService.approveNameChangeRequest(requestId, request);
     }
 
-    @PostMapping("/name-change-requests/{requestId}/reject")
+    @RequestMapping(
+            value = {"/name-change-requests/{requestId}/reject", "/name-requests/{requestId}/reject"},
+            method = {RequestMethod.POST, RequestMethod.PATCH}
+    )
     public NameChangeRequestDto rejectNameChangeRequest(
             @PathVariable UUID requestId,
             @RequestBody(required = false) ReviewNameChangeRequest request
@@ -138,7 +145,7 @@ public class HostController {
         return hostService.rejectNameChangeRequest(requestId, request);
     }
 
-    @PostMapping({"/smart-pick-players", "/players/smart-pick"})
+    @PostMapping({"/smart-pick-players", "/players/smart-pick", "/players/random"})
     public SmartPickPlayersResponse smartPickPlayers(
             @RequestBody(required = false) SmartPickPlayersRequest request
     ) {
@@ -174,12 +181,26 @@ public class HostController {
         return hostService.deleteUser(userId, principal);
     }
 
-    @PatchMapping({"/users/{userId}/secret-mission", "/players/{userId}/secret-mission"})
+    @RequestMapping(
+            value = {"/users/{userId}/secret-mission", "/players/{userId}/secret-mission"},
+            method = {RequestMethod.PATCH, RequestMethod.PUT}
+    )
     public HostMutationResponse updateSecretMission(
             @PathVariable UUID userId,
             @RequestBody UpdateSecretMissionRequest request
     ) {
         return hostService.updateSecretMission(userId, request);
+    }
+
+    @RequestMapping(
+            value = {"/users/{userId}/secret-mission/complete", "/players/{userId}/secret-mission/complete"},
+            method = {RequestMethod.POST, RequestMethod.PATCH}
+    )
+    public HostMutationResponse completeSecretMission(
+            @PathVariable UUID userId,
+            @RequestBody(required = false) UpdateSecretMissionRequest request
+    ) {
+        return hostService.completeSecretMission(userId, request);
     }
 
     @PostMapping("/points")
@@ -197,13 +218,20 @@ public class HostController {
         return hostService.triggerPowerup(request);
     }
 
+    @GetMapping({"/activities", "/activity"})
+    public List<ActivityLogDto> listActivities(
+            @RequestParam(value = "limit", required = false) Integer limit
+    ) {
+        return hostService.listActivities(limit);
+    }
+
     @PostMapping("/activity")
     @ResponseStatus(HttpStatus.CREATED)
     public ActivityLogDto logCustomActivity(@Valid @RequestBody CustomActivityRequest request) {
         return hostService.logCustomActivity(request);
     }
 
-    @PostMapping("/activity/{activityId}/undo")
+    @PostMapping({"/activity/{activityId}/undo", "/activities/{activityId}/undo"})
     public HostMutationResponse undoActivity(@PathVariable UUID activityId) {
         return hostService.undoActivity(activityId);
     }
@@ -246,7 +274,7 @@ public class HostController {
         return hostService.startRoundFromTemplate(templateId, request);
     }
 
-    @PostMapping({"/rounds/smart-pick-game", "/templates/smart-pick"})
+    @PostMapping({"/rounds/smart-pick-game", "/rounds/smart-pick", "/rounds/random", "/templates/smart-pick"})
     public SmartPickGameResponse smartPickGame(
             @RequestBody(required = false) SmartPickGameRequest request
     ) {
@@ -324,6 +352,14 @@ public class HostController {
             @Valid @RequestBody BulkRoundScoresRequest request
     ) {
         return hostService.bulkRoundScores(roundId, request);
+    }
+
+    @PostMapping("/rounds/{roundId}/points")
+    public List<RoundScoreDto> awardRoundPoints(
+            @PathVariable UUID roundId,
+            @RequestBody RoundPointsRequest request
+    ) {
+        return hostService.awardRoundPoints(roundId, request);
     }
 
     @PostMapping({"/rounds/{roundId}/apply-suggested", "/rounds/{roundId}/auto-score"})

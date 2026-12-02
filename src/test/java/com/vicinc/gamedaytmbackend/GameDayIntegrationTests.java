@@ -1379,6 +1379,167 @@ class GameDayIntegrationTests {
         }
     }
 
+    @Test
+    void startingPointsSecretMissionPointsAndHostAliasesWork() throws Exception {
+        String hostToken = loginAndGetToken("host", "gameday-host");
+        UUID alexId = userAccountRepository.findByUsernameIgnoreCase("alex").orElseThrow().getId();
+        int alexBefore = userAccountRepository.findById(alexId).orElseThrow().getScore();
+
+        UUID invitedWithStartPointsId = null;
+        UUID createdDirectWithStartPointsId = null;
+        UUID createdRoundId = null;
+
+        try {
+            // 1. Invite player with startingPoints=5 preserves 5 before & after activation (even if activate sends score:0)
+            MvcResult inviteRes = mockMvc.perform(post("/api/host/players/invite")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "bram_start",
+                                      "displayName": "Bram Start",
+                                      "email": "bram@gameday.test",
+                                      "startingPoints": 5,
+                                      "allowNameChange": true
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.user.score").value(5))
+                    .andReturn();
+            JsonNode inviteJson = objectMapper.readTree(inviteRes.getResponse().getContentAsString());
+            invitedWithStartPointsId = UUID.fromString(inviteJson.get("user").get("id").asString());
+            String activationToken = inviteJson.get("activationToken").asString();
+
+            mockMvc.perform(get("/api/auth/activate")
+                            .param("token", activationToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.score").value(5));
+
+            MvcResult activateRes = mockMvc.perform(post("/api/auth/activate")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "token": "%s",
+                                      "displayName": "Bram Geactiveerd",
+                                      "password": "bramPassword123",
+                                      "acceptedTerms": true,
+                                      "score": 0
+                                    }
+                                    """.formatted(activationToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(5))
+                    .andReturn();
+            String bramToken = objectMapper.readTree(activateRes.getResponse().getContentAsString()).get("token").asString();
+
+            // 2. Direct player creation with initialScore=5 keeps 5 points
+            MvcResult directRes = mockMvc.perform(post("/api/host/players")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "username": "nina_start",
+                                      "displayName": "Nina Start",
+                                      "password": "ninaPassword123",
+                                      "initialScore": 5
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.score").value(5))
+                    .andReturn();
+            createdDirectWithStartPointsId = UUID.fromString(objectMapper.readTree(directRes.getResponse().getContentAsString()).get("id").asString());
+
+            // 3. Complete secret mission awards bonus points and writes ActivityLog
+            mockMvc.perform(post("/api/host/players/" + invitedWithStartPointsId + "/secret-mission/complete")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"pointsDelta\":12,\"reason\":\"Opdracht live gehaald!\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(17))
+                    .andExpect(jsonPath("$.user.secretMissionStatus").value("COMPLETED"))
+                    .andExpect(jsonPath("$.activityLog.pointsDelta").value(12));
+
+            mockMvc.perform(patch("/api/host/players/" + invitedWithStartPointsId + "/secret-mission")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"COMPLETED\",\"pointsDelta\":3}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.score").value(20));
+
+            // 4. GET /api/host/activities returns recent logs instead of 404
+            mockMvc.perform(get("/api/host/activities")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .param("limit", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(2))));
+
+            // 5. GET /api/host/name-requests & POST /approve alias work
+            MvcResult reqRes = mockMvc.perform(post("/api/settings/name-change-request")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + bramToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestedDisplayName\":\"Bram Kampioen\"}"))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            UUID nameReqId = UUID.fromString(objectMapper.readTree(reqRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(get("/api/host/name-requests")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .param("status", "PENDING"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.id=='" + nameReqId + "')]").isNotEmpty());
+
+            mockMvc.perform(post("/api/host/name-requests/" + nameReqId + "/approve")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("APPROVED"));
+
+            // 6. POST /api/host/rounds/{roundId}/points awards absolute and delta points in a round
+            MvcResult roundRes = mockMvc.perform(post("/api/host/rounds")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "title": "Round Points Test",
+                                      "category": "CUSTOM",
+                                      "status": "UPCOMING"
+                                    }
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            createdRoundId = UUID.fromString(objectMapper.readTree(roundRes.getResponse().getContentAsString()).get("id").asString());
+
+            mockMvc.perform(post("/api/host/rounds/" + createdRoundId + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"userId\":\"" + alexId + "\",\"points\":10,\"reason\":\"Ronde punten test\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.userId=='" + alexId + "')].points", hasItem(10)));
+
+            mockMvc.perform(post("/api/host/rounds/" + createdRoundId + "/points")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"playerId\":\"" + alexId + "\",\"delta\":5,\"reason\":\"Bonus ronde punten\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.userId=='" + alexId + "')].points", hasItem(15)));
+
+            assertThat(userAccountRepository.findById(alexId).orElseThrow().getScore()).isEqualTo(alexBefore + 15);
+        } finally {
+            var alexRestore = userAccountRepository.findById(alexId).orElseThrow();
+            alexRestore.setScore(alexBefore);
+            userAccountRepository.save(alexRestore);
+
+            if (createdRoundId != null) {
+                mockMvc.perform(delete("/api/host/rounds/" + createdRoundId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+            }
+            for (UUID uid : new UUID[]{invitedWithStartPointsId, createdDirectWithStartPointsId}) {
+                if (uid != null && userAccountRepository.existsById(uid)) {
+                    mockMvc.perform(delete("/api/host/players/" + uid)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + hostToken));
+                }
+            }
+        }
+    }
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

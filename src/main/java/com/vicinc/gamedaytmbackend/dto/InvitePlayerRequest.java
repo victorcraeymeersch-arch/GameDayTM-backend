@@ -24,6 +24,22 @@ public record InvitePlayerRequest(
         String badge,
         String secretMission,
         Boolean allowNameChange,
+        Integer score,
+        Integer initialScore,
+        Integer startingPoints,
+        Integer points,
         Integer monopolyCash
 ) {
+    public Integer resolvedStartingScore() {
+        if (score != null) {
+            return score;
+        }
+        if (initialScore != null) {
+            return initialScore;
+        }
+        if (startingPoints != null) {
+            return startingPoints;
+        }
+        return points;
+    }
 }

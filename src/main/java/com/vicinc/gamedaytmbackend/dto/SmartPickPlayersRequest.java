@@ -6,6 +6,8 @@ import java.util.UUID;
 public record SmartPickPlayersRequest(
         Integer count,
         List<UUID> excludeUserIds,
-        Boolean prioritizeLessPlayed
+        List<UUID> excludePlayerIds,
+        Boolean prioritizeLessPlayed,
+        Boolean excludeLastRound
 ) {
 }

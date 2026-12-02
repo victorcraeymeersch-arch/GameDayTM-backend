@@ -18,6 +18,22 @@ public record ActivateAccountRequest(
         Boolean acceptedTerms,
         String username,
         Integer age,
-        String bio
+        String bio,
+        Integer score,
+        Integer initialScore,
+        Integer startingPoints,
+        Integer points
 ) {
+    public Integer resolvedStartingScore() {
+        if (score != null) {
+            return score;
+        }
+        if (initialScore != null) {
+            return initialScore;
+        }
+        if (startingPoints != null) {
+            return startingPoints;
+        }
+        return points;
+    }
 }

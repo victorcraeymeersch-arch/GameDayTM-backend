@@ -7,6 +7,7 @@ public record SmartPickGameResponse(
         boolean historyAvoided,
         boolean themeModeActive,
         List<String> excludedRecentTitles,
+        List<String> excludedCategories,
         int candidateCount
 ) {
 }

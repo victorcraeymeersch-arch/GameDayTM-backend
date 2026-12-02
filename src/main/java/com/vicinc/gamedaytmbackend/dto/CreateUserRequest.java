@@ -22,6 +22,9 @@ public record CreateUserRequest(
         String avatarColor,
         String badge,
         Integer score,
+        Integer initialScore,
+        Integer startingPoints,
+        Integer points,
         Integer monopolyCash,
         String secretMission,
         String secretMissionStatus,
@@ -32,4 +35,16 @@ public record CreateUserRequest(
         String bio,
         Boolean sendInvite
 ) {
+    public Integer resolvedStartingScore() {
+        if (score != null) {
+            return score;
+        }
+        if (initialScore != null) {
+            return initialScore;
+        }
+        if (startingPoints != null) {
+            return startingPoints;
+        }
+        return points;
+    }
 }
